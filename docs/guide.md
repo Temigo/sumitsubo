@@ -295,6 +295,23 @@ reviewed. This program prepares its card and exchanges with it.
     sumitsubo card-setup /media/card     # once: Matcha's Japanese dictionary and fonts (225 MB, from Matcha's release files), and the deck
     sumitsubo sync /media/card           # the card in a card reader
     sumitsubo sync                       # over Wi-Fi, with the device on File Transfer (http://sumitsubo.local)
+    sumitsubo card-setup /media/card --from /media/old-card     # a second card: the dictionary and fonts copied, not downloaded
+
+**Study settings** (Reader, Study settings) hold what decides your workload: your level, the
+retention you aim for (90% unless you change it: higher means shorter intervals and more
+reviews), new cards a day, and when contrast cards appear. They go to the device with the deck.
+
+**The order of new cards** is decided here and sent with the deck. First come the words that the
+sources marked First need, the most frequent across those sources first, also when a word was
+first met in another source. Then the Normal sources, then the Later ones, each group in turn: a
+card from each source at a time, so no source waits for another to be finished.
+
+**Each sync hands the device where every card stands,** so the device only adds the reviews made
+since. Its log stays the record of everything, and a new card for the same reader starts with
+your progress on it.
+
+On the device, sources can also be seen and studied **by tag and by series**. A series is set on
+a source's page; the Library lists series beside the tags.
 
 Study and Word Lookup have been used on an Xteink X3 with a deck of about 12,000 cards, synced
 through a card reader. Syncing over Wi-Fi has only been tried with the simulator.

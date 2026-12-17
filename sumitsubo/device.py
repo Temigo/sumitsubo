@@ -5,7 +5,8 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
     deck.ini      key=value: format, the day it was written, the settings the device follows, and the
                   profile it was written from (the device names itself after it on the network;
                   sync refuses a card that another profile wrote)
-    sources.tsv   one line per source: id, priority, title, and what the device needs for "readable"
+    sources.tsv   one line per source: id, priority, title, what the device needs for "readable",
+                  then its tags (separated by \x1f) and its series
     cards.tsv     one line per card, twelve tab-separated columns:
                   0 id  1 kind (W word, K kanji, C collocation, X contrast, L listening)  2 item  3 rank
                   4 first source  5 starting memory state "stability,difficulty,last day,due day" (empty: new)
@@ -33,7 +34,8 @@ from pathlib import Path
 
 from . import analyze, cards, config, contrast, db, memory
 
-FORMAT = 2            # 2: index.bin and occ.bin (the device no longer holds every card in memory)
+FORMAT = 3            # 2: index.bin and occ.bin (the device no longer holds every card in memory)
+#                       3: the index carries where each card stands now and the order of new cards; tags and series; retention
 KIND = dict(word="W", kanji="K", colloc="C", listen="L")
 T0, T1, R0, R1, R2, SEP = "\x01", "\x02", "\x03", "\x04", "\x05", "\x1f"
 
@@ -291,6 +293,116 @@ def write_big(con, root: Path, chars: set) -> int:
     return len(records)
 
 
+def retention(con) -> float:
+    """The share of reviews you aim to get right: the scheduler sets each interval so that recall
+    has fallen to this by the due day. 0.90 unless set on the Study settings page."""
+    try:
+        return min(0.97, max(0.70, float(db.setting(con, "retention") or 0.9)))
+    except ValueError:
+        return 0.9
+
+
+def _scheduler(con):
+    from fsrs import Scheduler  # noqa: PLC0415
+    return Scheduler(desired_retention=retention(con), learning_steps=(), relearning_steps=(), enable_fuzzing=False)   # as lib/Sumitsubo/Fsrs.cpp
+
+
+def replay_states(con, lines: list[str], upto: int) -> dict:
+    """Where each card stands after the first `upto` lines of the device's log, worked out exactly
+    as the device does (lib/Sumitsubo/Study.cpp, Study::event). The deck carries these, so the
+    device only has to add the reviews made since. Per card id: stability, difficulty, last day,
+    due day (zeros while new), the day of its last miss, the day it was started on the device, and
+    its recent misses."""
+    import datetime as dt  # noqa: PLC0415
+
+    from fsrs import Card, Rating, State  # noqa: PLC0415
+    sch = _scheduler(con)
+    at = lambda d: dt.datetime(1970, 1, 1, 12, tzinfo=dt.timezone.utc) + dt.timedelta(days=d)   # noqa: E731
+    out: dict = {}
+
+    def get(guid):
+        if guid not in out:
+            row = con.execute("SELECT seed FROM device_cards WHERE guid=?", (guid,)).fetchone()
+            parts = ((row["seed"] if row else "") or "").split(",")
+            mem = (float(parts[0]), float(parts[1]), int(parts[2]), int(parts[3])) if len(parts) == 4 else None
+            out[guid] = dict(mem=mem, seeded=mem is not None, last_again=0, started=0, again=0)
+        return out[guid]
+    for line in lines[:upto]:
+        c = line.strip().split(",")
+        if len(c) < 3 or not c[0].isdigit() or int(c[0]) <= 0:
+            continue
+        d, what, s = int(c[0]), c[2], get(c[1])
+        if what in ("1", "2", "3", "4"):
+            if not s["started"] and not s["seeded"] and s["mem"] is None:
+                s["started"] = d
+            if what == "1":
+                if d - s["last_again"] > 30:
+                    s["again"] = 0
+                s["again"] = min(255, s["again"] + 1)
+                s["last_again"] = d
+            m = s["mem"]
+            card = Card(state=State.Review, step=None, stability=m[0], difficulty=m[1], last_review=at(m[2]), due=at(m[3])) if m else Card()
+            card, _ = sch.review_card(card, Rating(int(what)), at(d))
+            s["mem"] = (float(card.stability), float(card.difficulty), (card.last_review - at(0)).days, (card.due - at(0)).days)
+        elif what == "known":
+            s["mem"] = (365.0, 5.0, d, d + 240 + int(c[1], 16) % 241)
+        elif what == "undo" and len(c) >= 9:
+            was = s["mem"] is not None
+            s["mem"] = (float(c[3]), float(c[4]), int(c[5]), int(c[6])) if float(c[3]) > 0 else None
+            s["again"], s["last_again"] = int(c[7]), int(c[8])
+            if was and s["mem"] is None:
+                s["started"] = 0
+    return out
+
+
+def _current(con) -> tuple[dict, int]:
+    """The cards' states to write into the deck, and how many lines of the device's log they
+    include: from the copy of the log kept at the last sync, when it is the log the desktop has read."""
+    p = config.data_dir() / "device-log.csv"
+    upto = int(db.setting(con, "device_log_lines") or 0)
+    if not upto or not p.exists():
+        return {}, 0
+    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    if len(lines) < upto:
+        return {}, 0
+    return replay_states(con, lines, upto), upto
+
+
+def _new_order(con, is_new) -> dict:
+    """The order in which new cards are introduced, over the whole library. Per card id, from 1.
+
+    First what the sources marked First need: every card whose word occurs in one of them, the
+    most frequent across those sources first, wherever the word was first met. Then the Normal
+    sources and then the Later ones, each group taken in turn, a card from each source at a time,
+    so that no source waits for another to be finished."""
+    first = [r[0] for r in con.execute("SELECT id FROM sources WHERE COALESCE(priority,2)=1")]
+    need: dict = {}
+    if first:
+        marks = ",".join("?" * len(first))
+        for r in con.execute(f"SELECT item_id, SUM(n) FROM occ WHERE source_id IN ({marks}) GROUP BY item_id", first):
+            need[("w", r[0])] = r[1]
+        for r in con.execute(f"""SELECT wk.kanji_id, SUM(o.n) FROM word_kanji wk JOIN occ o ON o.item_id=wk.word_id
+                                 WHERE o.source_id IN ({marks}) GROUP BY wk.kanji_id""", first):
+            need[("k", r[0])] = r[1]
+    top, rest = [], {}
+    for c in con.execute("""SELECT c.id, c.kind, c.item_id, c.source_id, c.rank, COALESCE(s.priority,2) AS pr, i.freq
+                            FROM cards c JOIN items i ON i.id=c.item_id LEFT JOIN sources s ON s.id=c.source_id
+                            WHERE i.band<>'suspended' ORDER BY c.source_id, c.rank"""):
+        if not is_new(c["id"]):
+            continue
+        n = need.get(("k" if c["kind"] == "kanji" else "w", c["item_id"]), 0)
+        if n or c["pr"] == 1:
+            top.append((-n, c["freq"] or 10**9, c["kind"] == "kanji", c["item_id"], c["id"]))
+        else:
+            rest.setdefault(c["pr"], {}).setdefault(c["source_id"], []).append(c["id"])
+    order = [t[-1] for t in sorted(top)]
+    for pr in sorted(rest):
+        queues = [rest[pr][s] for s in sorted(rest[pr], key=lambda s: s or 0)]
+        for k in range(max(len(q) for q in queues)):
+            order += [q[k] for q in queues if k < len(q)]
+    return {cid: n + 1 for n, cid in enumerate(order)}
+
+
 class OtherProfile(RuntimeError):
     """The card or device was last written by another profile."""
 
@@ -323,38 +435,48 @@ def check_owner(con, deck_ini: str | None, force: bool = False) -> None:
 KIND_CODE = dict(W=0, K=1, C=2, X=3, L=4)     # as enum Kind in lib/Sumitsubo/Deck.h
 
 
-def write_index(root: Path, index: list) -> None:
+def write_index(root: Path, index: list, states: dict | None = None, state_lines: int = 0) -> None:
     """index.bin and occ.bin: what the device schedules from. A reader has too little memory to hold
     a record for every card, so it goes through these two files instead, a block at a time.
 
-    index.bin: "SIX1", then four uint32 (cards, bytes per record = 40, lines of the device's log
-    already counted in the states below = 0, the largest item id), then one record per card, in
-    the order of cards.tsv:
+    index.bin: "SIX1", then four uint32 (cards, bytes per record = 56, lines of the device's log
+    already counted in the states below, the largest item id), then one record per card, in the
+    order of cards.tsv:
         uint64 id   uint32 offset of its line in cards.tsv   int32 item
-        float32 stability, float32 difficulty, int32 last day, int32 due day (the starting state; 0 = new)
-        uint16 rank   uint16 first source   uint8 kind   uint8 flags (1 has a starting state, 2 saved in the reader)
+        float32 stability, float32 difficulty, int32 last day, int32 due day: where the card
+          stands after those lines of the log (zeros = new)
+        uint16 rank   uint16 first source   uint8 kind
+        uint8 flags (1 it had a state when it was first written to a device, 2 saved in the reader)
         uint8 occurrences   uint8 members
+        int32 day of its last miss   int32 day it was started on the device (0 = not there)
+        uint32 its place among the new cards, from 1 (0 = not new)   uint8 recent misses   3 spare
     occ.bin: "SOC1", then per card, in the same order: its occurrences as (uint16 source, uint16
     count), then a contrast card's member items as uint32. Contrast cards come after all others."""
     import struct  # noqa: PLC0415
+    states = states or {}
     recs, occs, top = bytearray(), bytearray(b"SOC1"), 0
-    for guid, kind, item, rank, source, seed, occ, first, offset, members in index:
+    for guid, kind, item, rank, source, seed, occ, first, offset, members, order in index:
         st = df = 0.0
-        last = due = 0
+        last = due = last_again = started = again = 0
         parts = str(seed).split(",") if seed else []
         if len(parts) == 4:
             st, df, last, due = float(parts[0]), float(parts[1]), int(parts[2]), int(parts[3])
+        now = states.get(guid)
+        if now:
+            st, df, last, due = now["mem"] or (0.0, 0.0, 0, 0)
+            last_again, started, again = now["last_again"], now["started"], now["again"]
         pairs = [(int(a), int(b)) for a, b in (x.split(":") for x in str(occ).split(",") if ":" in x)][:255]
         members = members[:255]
         top = max([top, int(item or 0)] + members)
-        recs += struct.pack("<QIiffiiHHBBBB", int(guid, 16), offset, int(item or 0), st, df, last, due,
+        recs += struct.pack("<QIiffiiHHBBBBiiIB3x", int(guid, 16), offset, int(item or 0), st, df, last, due,
                             min(65535, int(rank or 0)), min(65535, int(source or 0)), KIND_CODE.get(kind, 5),
-                            (1 if len(parts) == 4 else 0) | (2 if first else 0), len(pairs), len(members))
+                            (1 if len(parts) == 4 else 0) | (2 if first else 0), len(pairs), len(members),
+                            last_again, started, order if st <= 0 else 0, again)
         for a, b in pairs:
             occs += struct.pack("<HH", min(65535, a), min(65535, b))
         for m in members:
             occs += struct.pack("<I", m)
-    (root / "index.bin").write_bytes(b"SIX1" + struct.pack("<IIII", len(index), 40, 0, top) + bytes(recs))
+    (root / "index.bin").write_bytes(b"SIX1" + struct.pack("<IIII", len(index), 56, state_lines, top) + bytes(recs))
     (root / "occ.bin").write_bytes(bytes(occs))
 
 
@@ -369,13 +491,21 @@ def write(con, dest: Path | None = None) -> Path:
     large: set = set()                                  # the characters shown large on kanji cards
     index: list = []                                    # per card, for index.bin and occ.bin
     at = 0                                              # bytes written to cards.tsv so far
+    states, state_lines = _current(con)                 # where the device's own reviews have brought each card
+    seeds = {r["guid"]: r["seed"] for r in con.execute("SELECT guid, seed FROM device_cards")}
+
+    def is_new(card_id):                                # as the device will see it
+        g = guid_of.get(card_id)
+        return states[g]["mem"] is None if g in states else not seeds.get(g)
+    guid_of = {r["id"]: r["guid"] for r in con.execute("SELECT id, guid FROM cards")}
+    card_id = {}                                        # guid -> card id, for the order
     with open(root / "cards.tsv", "w", encoding="utf-8", newline="\n") as f:
         def line(*cols):
             nonlocal at
             text = "\t".join(_clean(c) if i not in (9,) else str(c) for i, c in enumerate(cols)) + "\n"
             f.write(text)
             members = [int(x) for x in str(cols[8]).split(",") if x.strip().isdigit()] if cols[1] == "X" else []
-            index.append((cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], cols[12] == "1", at, members))
+            index.append([cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], cols[12] == "1", at, members, 0])
             at += len(text.encode("utf-8"))
         for c in con.execute("SELECT c.* FROM cards c JOIN items i ON i.id=c.item_id WHERE i.band<>'suspended' ORDER BY c.source_id, c.rank"):
             v = cards.view(con, c)
@@ -383,6 +513,8 @@ def write(con, dest: Path | None = None) -> Path:
             skill = "listen" if v["kind"] == "listen" else ("word" if v["kind"] == "colloc" else v["kind"])
             it = con.execute("SELECT kind FROM items WHERE id=?", (v["item_id"],)).fetchone()
             seed = _seed(con, v["guid"], v["item_id"], "listen" if v["kind"] == "listen" else it["kind"])
+            seeds.setdefault(v["guid"], seed)
+            card_id[v["guid"]] = v["id"]
             sents = SEP.join(_sentence(con, s, v["item_id"]) for s in v["sentences"])
             con.execute("UPDATE device_cards SET sentences=? WHERE guid=?", (",".join(str(s["id"]) for s in v["sentences"]), v["guid"]))
             first = "1" if v["item_id"] in wanted else ""          # saved in the reader: before every other new card
@@ -436,15 +568,24 @@ def write(con, dest: Path | None = None) -> Path:
             started = con.execute("""SELECT SUM(i.band<>'new'), COUNT(*) FROM cards c JOIN items i ON i.id=c.item_id
                                      WHERE c.source_id=? AND c.kind IN ('word','colloc')""", (s["id"],)).fetchone()
             f.write("\t".join(str(x) for x in (s["id"], s["priority"] or 2, _clean(s["title"]), total, round(fixed * 1000),
-                                                round((added or {}).get("readable", 0) * 10), started[0] or 0, started[1] or 0)) + "\n")
-    write_index(root, index)
+                                                round((added or {}).get("readable", 0) * 10), started[0] or 0, started[1] or 0,
+                                                SEP.join(_clean(t) for t in db.tags_of(con, s["id"])), _clean(s["series"]))) + "\n")
+    order = _new_order(con, is_new)
+    after = len(order)
+    for rec in index:                                   # contrast cards come after every other new card
+        if rec[0] in card_id:
+            rec[10] = order.get(card_id[rec[0]], 0)
+        else:
+            after += 1
+            rec[10] = after
+    write_index(root, index, states, state_lines)
     write_reader_link(con, root)
     write_big(con, root, large)
     (root / "deck.ini").write_text("\n".join(f"{k}={v}" for k, v in dict(
         format=FORMAT, written_day=day(now), cards=n, log_lines=int(db.setting(con, "device_log_lines") or 0),
         daily_new=int(db.setting(con, "daily_budget") or 15),
         more_new=db.setting(con, "more_new") or "once", more_count=5,
-        contrast_when=db.setting(con, "contrast_when") or "mixup",
+        contrast_when=db.setting(con, "contrast_when") or "mixup", retention=f"{retention(con):.2f}",
         profile=config.profile(), profile_id=profile_id(con)).items()) + "\n", encoding="utf-8")
     return root.parent
 
@@ -470,7 +611,7 @@ def read_log(con, text: str) -> dict:
     handled = int(db.setting(con, "device_log_lines") or 0)      # marks on sentences are resolved once, against the deck they were made on
     if handled > len(lines):
         handled = 0                         # a shorter log is another log (a new card, a reset): all of it is new
-    sch = Scheduler(learning_steps=(), relearning_steps=(), enable_fuzzing=False)      # as lib/Sumitsubo/Fsrs.cpp
+    sch = _scheduler(con)
     at = lambda d: dt.datetime(1970, 1, 1, 12, tzinfo=dt.timezone.utc) + dt.timedelta(days=d)   # noqa: E731
     cards, stats = {}, dict(reviews=0, cards=0, unknown=0, suspended=0, known=0, bad=0, contrast=0, last_day=0)
     marks = []
@@ -625,14 +766,22 @@ PACKS = (   # name, address, the folder it adds to the card, a file that shows i
 )
 
 
-def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: bool = False) -> Path:
+def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: bool = False, source: Path | None = None) -> Path:
     """Put on a card what a Sumitsubo Reader needs once: Matcha's Japanese dictionary and fonts (from
-    Matcha's own release files), and the deck. What is there already is left alone."""
+    Matcha's own release files), and the deck. What is there already is left alone. With `source`,
+    another card or a copy of one, the dictionary and fonts are copied from there instead of downloaded."""
+    import shutil  # noqa: PLC0415
     import urllib.request  # noqa: PLC0415
     import zipfile  # noqa: PLC0415
     card = Path(card).expanduser()
     card.mkdir(parents=True, exist_ok=True)
     check_owner(con, _deck_ini(card), force)
+    if source is not None:
+        source = Path(source).expanduser()
+        if not source.is_dir():
+            raise FileNotFoundError(f"There is no folder {source}.")
+        if source.resolve() == card.resolve():
+            raise ValueError("The folder to copy from is the card itself.")
 
     def fetch(url: str, dest: Path):
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Sumitsubo"}), timeout=120) as r, open(dest, "wb") as f:
@@ -644,6 +793,10 @@ def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: 
         there = (card / proof).exists() if proof else (card / folder).is_dir() and any((card / folder).iterdir())
         if there:
             say(f"Already on the card: {what.split(',')[0].split(' (')[0]}.")
+            continue
+        if source is not None and ((source / proof).exists() if proof else (source / folder).is_dir() and any((source / folder).iterdir())):
+            shutil.copytree(source / folder, card / folder, dirs_exist_ok=True)
+            say(f"Copied {folder} from {source}.")
             continue
         z = config.shared_dir() / "downloads" / url.rsplit("/", 1)[1]
         if not z.exists():
@@ -700,7 +853,7 @@ def history(con) -> dict:
     if not p.exists():
         return {}
     tables(con)
-    sched = Scheduler(learning_steps=(), relearning_steps=(), enable_fuzzing=False)
+    sched = _scheduler(con)
     at = lambda d: datetime.fromtimestamp(d * 86400 + 43200, timezone.utc)  # noqa: E731
     cards, out = {}, {}
 

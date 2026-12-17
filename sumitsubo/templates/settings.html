@@ -5,10 +5,10 @@
 {% if tab == 'general' %}
 <div class="toolbar"><h1>General</h1></div>
 <form class="box" method="post" action="/settings" style="max-width:560px">
-  <div class="setrow" style="border-top:0"><span>Your level</span><select name="level" aria-label="Your level">{% for val, label in levels %}<option value="{{ val }}" {{ 'selected' if v.level == val }}>{{ label }}</option>{% endfor %}</select></div>
-  <div class="setrow"><span>Meanings from</span><select name="gloss_dict" aria-label="Meanings from">{% for d in info.dicts %}<option {{ 'selected' if v.gloss_dict == d }}>{{ d }}</option>{% endfor %}</select></div>
+  <div class="setrow" style="border-top:0"><span>Meanings from</span><select name="gloss_dict" aria-label="Meanings from">{% for d in info.dicts %}<option {{ 'selected' if v.gloss_dict == d }}>{{ d }}</option>{% endfor %}</select></div>
   <div class="setrow"><span class="small mute">Data folder: {{ data }}</span><button class="primary">Save</button></div>
 </form>
+<p class="small mute" style="max-width:560px">Your level, target retention and new cards a day are under <a href="/reader/study">Reader, Study</a>.</p>
 {% elif tab == 'dictionaries' %}
 <div class="toolbar"><h1>Dictionaries</h1></div>
 {% if not info.registers %}<div class="note">This dictionary has no register labels. Run <code>sumitsubo setup</code> once more.</div>{% endif %}

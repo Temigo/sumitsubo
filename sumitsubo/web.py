@@ -215,11 +215,14 @@ SOURCES_PER_PAGE = 25
 
 
 @app.get("/", response_class=HTMLResponse)
-def index(request: Request, q: str = "", tag: str = "", order: str = "readable", sel: int = 0, p: int = 1):
+def index(request: Request, q: str = "", tag: str = "", series: str = "", order: str = "readable", sel: int = 0, p: int = 1):
     """Library, Sources: the chosen source on top, then one line a source."""
     with db.session() as con:
         lib = _library(con)
         tags = con.execute("SELECT t.name, COUNT(*) n FROM tags t JOIN source_tags st ON st.tag_id=t.id GROUP BY t.id ORDER BY n DESC, t.name").fetchall()
+        all_series = con.execute("SELECT series AS name, COUNT(*) n FROM sources WHERE COALESCE(series,'')<>'' GROUP BY series ORDER BY n DESC, series").fetchall()
+    if series:
+        lib = [s for s in lib if (s["series"] or "") == series]
     if q.strip():
         lib = [s for s in lib if q.strip().lower() in (s["title"] or "").lower()]
     if tag:
@@ -233,11 +236,11 @@ def index(request: Request, q: str = "", tag: str = "", order: str = "readable",
     else:
         order = "readable"
         done.sort(key=lambda s: -(s["cov"]["readable"] if s["cov"] else 0))
-    link = "?" + urllib.parse.urlencode({k: v for k, v in dict(q=q, tag=tag, order=order).items() if v and v != "readable"})
+    link = "?" + urllib.parse.urlencode({k: v for k, v in dict(q=q, tag=tag, series=series, order=order).items() if v and v != "readable"})
     pager = _pager(len(done), p, link, SOURCES_PER_PAGE)
     shown = done[pager["start"]:pager["start"] + SOURCES_PER_PAGE]
     chosen = next((s for s in done if s["id"] == sel), None) or (shown[0] if shown else None)
-    return page(request, "index.html", sources=shown, rest=rest, chosen=chosen, tags=tags, q=q, tag=tag, order=order, pager=pager,
+    return page(request, "index.html", sources=shown, rest=rest, chosen=chosen, tags=tags, all_series=all_series, series=series, q=q, tag=tag, order=order, pager=pager,
                 busy=any(s["status"] in ("queued", "processing") for s in lib))
 
 
@@ -898,14 +901,23 @@ def reader_page(request: Request):
 @app.get("/reader/study", response_class=HTMLResponse)
 def reader_study(request: Request, note: str = ""):
     with db.session() as con:
+        from . import device  # noqa: PLC0415
         return page(request, "reader.html", tab="study", note=note, daily=db.setting(con, "daily_budget") or 15, more=db.setting(con, "more_new") or "once",
-                    when=db.setting(con, "contrast_when") or "mixup", choices=contrast.WHEN)
+                    when=db.setting(con, "contrast_when") or "mixup", choices=contrast.WHEN,
+                    retention=round(device.retention(con) * 100), level=db.setting(con, "level"), levels=LEVELS)
 
 
 @app.post("/reader/study")
-def reader_study_save(daily_budget: str = Form("15"), more_new: str = Form("once"), contrast_when: str = Form("")):
+def reader_study_save(daily_budget: str = Form("15"), more_new: str = Form("once"), contrast_when: str = Form(""),
+                      retention: str = Form(""), level: str = Form("")):
     with db.session() as con:
         db.set_setting(con, "daily_budget", max(1, min(200, int(daily_budget or 15))))
+        if retention.strip().isdigit():
+            db.set_setting(con, "retention", f"{max(70, min(97, int(retention))) / 100:.2f}")
+        if level and db.setting(con, "level") != level:
+            analyze.apply_level(con, int(level))
+            analyze.rebuild_cards(con)
+            ingest.cut_clips(con)
         if more_new in ("never", "once", "free"):
             db.set_setting(con, "more_new", more_new)
         if contrast_when in dict(contrast.WHEN):

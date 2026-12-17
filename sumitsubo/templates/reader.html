@@ -11,10 +11,12 @@
     {% if last %}{% for line in last.lines %}<div class="setrow" style="padding:7px 0">{{ line }}</div>{% endfor %}{% else %}<div class="mute" style="margin-top:8px">Not yet.</div>{% endif %}</div>
 </section>
 {% elif tab == 'study' %}
-<div class="toolbar"><h1>Study</h1></div>
+<div class="toolbar"><h1>Study settings</h1></div>
 {% if note %}<div class="note">{{ note }}</div>{% endif %}
 <form class="box" method="post" action="/reader/study" style="max-width:560px">
-  <div class="setrow" style="border-top:0"><span>New cards a day</span><input type="number" name="daily_budget" value="{{ daily }}" min="1" max="200" aria-label="New cards a day" style="width:80px"></div>
+  <div class="setrow" style="border-top:0"><span>Your level<span class="small mute" style="display:block">Words up to this level start as known</span></span><select name="level" aria-label="Your level">{% for val, label in levels %}<option value="{{ val }}" {{ 'selected' if level == val }}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="setrow"><span>Target retention<span class="small mute" style="display:block">The share of reviews you aim to get right. Higher means more reviews.</span></span><span><input type="number" name="retention" value="{{ retention }}" min="70" max="97" aria-label="Target retention" style="width:70px"> %</span></div>
+  <div class="setrow"><span>New cards a day</span><input type="number" name="daily_budget" value="{{ daily }}" min="1" max="200" aria-label="New cards a day" style="width:80px"></div>
   <div class="setrow"><span>More new cards after a session</span><select name="more_new" aria-label="More new cards">{% for val, label in [('once', 'Offer once'), ('never', 'Never'), ('free', 'Freely')] %}<option value="{{ val }}" {{ 'selected' if more == val }}>{{ label }}</option>{% endfor %}</select></div>
   <div class="setrow"><span>Contrast cards</span><select name="contrast_when" aria-label="Contrast cards">{% for val, label in choices %}<option value="{{ val }}" {{ 'selected' if when == val }}>{{ label }}</option>{% endfor %}</select></div>
   <div class="setrow"><span class="small mute">Sent with the deck at the next sync.</span><button class="primary">Save</button></div>

@@ -1280,15 +1280,19 @@ def test_device_deck_and_log(eng, tmp_path):
         assert lines and all(len(c) == 13 for c in lines)
         new = next(c for c in lines if c[1] == "W" and c[5] == "")
         seeded = next(c for c in lines if c[1] == "W" and c[5])
-        assert "\x01" in new[9] and "format=2" in (out / "deck" / "deck.ini").read_text()
+        assert "\x01" in new[9] and "format=3" in (out / "deck" / "deck.ini").read_text() and "retention=0.90" in (out / "deck" / "deck.ini").read_text()
         # index.bin and occ.bin: what the device schedules from, in step with cards.tsv
         import struct
         raw, text = (out / "deck" / "index.bin").read_bytes(), (out / "deck" / "cards.tsv").read_bytes()
         count, size, state_lines, top = struct.unpack("<IIII", raw[4:20])
-        assert raw[:4] == b"SIX1" and count == len(lines) and size == 40 and state_lines == 0 and len(raw) == 20 + 40 * count
+        assert raw[:4] == b"SIX1" and count == len(lines) and size == 56 and state_lines == 0 and len(raw) == 20 + 56 * count
+        REC = "<QIiffiiHHBBBBiiIB3x"
+        orders = []
         occ, at, kinds = (out / "deck" / "occ.bin").read_bytes(), 4, []
         for i, c in enumerate(lines):
-            guid, offset, item, st, df, last, due, rank, source, kind, flags, n_occ, n_mem = struct.unpack("<QIiffiiHHBBBB", raw[20 + 40 * i:60 + 40 * i])
+            guid, offset, item, st, df, last, due, rank, source, kind, flags, n_occ, n_mem, last_again, started, order, again = struct.unpack(REC, raw[20 + 56 * i:76 + 56 * i])
+            assert (order > 0) == (st == 0) and not (last_again or started or again)       # every new card has its place; nothing reviewed yet
+            orders.append(order)
             assert text[offset:].split(b"\n", 1)[0].decode("utf-8").split("\t")[0] == c[0] and guid == int(c[0], 16)
             assert kind == "WKCXL".index(c[1]) and bool(flags & 1) == bool(c[5]) and item <= top
             if c[5]:
@@ -1302,6 +1306,10 @@ def test_device_deck_and_log(eng, tmp_path):
             kinds.append(c[1])
         assert at == len(occ) and occ[:4] == b"SOC1"
         assert "X" not in kinds or kinds.index("X") > max(i for i, k in enumerate(kinds) if k != "X")   # contrast cards come last
+        placed = sorted(o for o in orders if o)
+        assert placed == list(range(1, len(placed) + 1))                                               # one order over the whole library
+        srcs = [l.split("\t") for l in (out / "deck" / "sources.tsv").read_text(encoding="utf-8").split("\n") if l]
+        assert all(len(s) == 10 for s in srcs)                                                         # ... tags, series
         d = device.day(db.now())
         log = tmp_path / device.LOG
         log.parent.mkdir(parents=True)
@@ -1315,6 +1323,44 @@ def test_device_deck_and_log(eng, tmp_path):
         again = [l.split("\t") for l in (out / "deck" / "cards.tsv").read_text(encoding="utf-8").splitlines()]
         same = next(c for c in again if c[0] == new[0])
         assert same[5] == ""                                  # its starting state on the device never changes
+        # ... but the index now says where the card stands, so the device need not replay those lines
+        raw = (out / "deck" / "index.bin").read_bytes()
+        assert struct.unpack("<IIII", raw[4:20])[2] == 4      # the four lines of the log are counted in
+        recs = {r[0]: r for r in (struct.unpack(REC, raw[20 + 56 * i:76 + 56 * i]) for i in range(len(again)))}
+        r = recs[int(new[0], 16)]
+        assert abs(r[3] - 2.3065) < 1e-3 and r[5] == d and r[6] == d + 2 and r[14] == d and r[15] == 0 and not r[10] & 1      # started on the device today
+        r = recs[int(seeded[0], 16)]                          # missed, then taken back: its state is the one the undo line carries
+        assert abs(r[3] - float(seeded[5].split(",")[0])) < 1e-3 and r[13] == 0 and r[16] == 0 and r[10] & 1 and r[15] == 0
+        # the order of new cards: what a source marked First needs comes before everything else, and the rest take turns
+        ids = [r["id"] for r in con.execute("SELECT id FROM sources WHERE status='done' ORDER BY id")]
+        con.execute("UPDATE sources SET priority=2")
+        turn = device._new_order(con, lambda cid: True)
+        src_of = {r["id"]: r["source_id"] for r in con.execute("SELECT id, source_id FROM cards")}
+        head = [src_of[c] for c, n in sorted(turn.items(), key=lambda kv: kv[1])][:len(set(src_of.values()))]
+        assert len(set(head)) == len(head) > 1                # one card from each source before a second from any
+        con.execute("UPDATE sources SET priority=1 WHERE id=?", (ids[-1],))
+        top = device._new_order(con, lambda cid: True)
+        needed = {r[0] for r in con.execute("SELECT item_id FROM occ WHERE source_id=?", (ids[-1],))}
+        item_of = {r["id"]: (r["item_id"], r["kind"]) for r in con.execute("SELECT id, item_id, kind FROM cards")}
+        words = [c for c, n in sorted(top.items(), key=lambda kv: kv[1]) if item_of[c][1] != "kanji"]
+        k = sum(1 for c in words if item_of[c][0] in needed)
+        assert k > 0 and all(item_of[c][0] in needed for c in words[:k])       # also words first met in another source
+        con.execute("UPDATE sources SET priority=2")
+        # target retention: a lower aim gives longer intervals, in the deck and in what the log is replayed with
+        db.set_setting(con, "retention", "0.80")
+        assert device.retention(con) == 0.8
+        wider = device.replay_states(con, log.read_text().splitlines(), 4)[new[0]]["mem"]
+        assert wider[3] > d + 2
+        db.set_setting(con, "retention", "0.90")
+        # a new card takes its dictionary and fonts from another one
+        other, donor = tmp_path / "other", tmp_path / "donor"
+        (donor / "dictionaries" / "jp").mkdir(parents=True)
+        (donor / "dictionaries" / "jp" / "vocab.dat").write_bytes(b"x")
+        (donor / "fonts").mkdir()
+        (donor / "fonts" / "a.cpfont").write_bytes(b"y")
+        said = []
+        device.card_setup(con, other, said.append, source=donor, get=lambda url, dest: (_ for _ in ()).throw(AssertionError("downloaded")))
+        assert (other / "dictionaries" / "jp" / "vocab.dat").exists() and (other / "fonts" / "a.cpfont").exists() and any("Copied" in s for s in said)
         con.execute("DELETE FROM memory WHERE origin='review'")
         con.execute("DELETE FROM device_cards")
         analyze.rebuild_cards(con)
