@@ -1,4 +1,4 @@
-"""Command line: setup, serve, paper, deck, sync, card-setup, add, status, score, export-anki, pack, glossary, pairs, priority, contrast, frequency, import, level."""
+"""Command line: profile, setup, serve, paper, deck, sync, card-setup, add, status, score, export-anki, pack, glossary, pairs, priority, contrast, frequency, import, level."""
 import argparse
 import json
 from pathlib import Path
@@ -22,22 +22,29 @@ def _line(c: dict) -> str:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="sumitsubo", description="Mine Japanese material into word, listening and kanji cards.")
+    ap.add_argument("--profile", metavar="NAME", help="work in this profile instead of the default one (see: sumitsubo profile)")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("profile", help="several libraries side by side, each with its own sources, progress and reader")
+    s.add_argument("action", nargs="?", choices=("list", "add"), default="list")
+    s.add_argument("name", nargs="?", help="for add: up to 20 lower-case letters, digits and hyphens")
     s = sub.add_parser("setup", help="download dictionary data and build the dictionary")
     s.add_argument("--jmdict"), s.add_argument("--kanjidic"), s.add_argument("--jlpt-dir")
     s.add_argument("--from-jamdict", action="store_true", help="build from the jamdict-data package (development)")
     s.add_argument("--no-frequency", action="store_true", help="do not download the word frequency list")
     s.add_argument("--no-paper", action="store_true", help="do not fetch NDLOCR-Lite, the reader for photographed pages (about 160 MB)")
     s = sub.add_parser("serve", help="start the browser interface")
-    s.add_argument("--host", default="127.0.0.1"), s.add_argument("--port", type=int, default=8378)
+    s.add_argument("--host", default="127.0.0.1"), s.add_argument("--port", type=int, help="default: 8378, or the profile's own")
+    s.add_argument("--all", action="store_true", help="serve every profile, each on its own port")
     s.add_argument("--phone", action="store_true", help="also let a phone on the same network send page photos (opens the upload page, and only that, to the local network)")
     s = sub.add_parser("deck", help="write the deck a Sumitsubo Reader device studies from")
     s.add_argument("dest", nargs="?", help="folder to write into (default: the data folder's device/); copy its sumitsubo/ to the card")
     s = sub.add_parser("sync", help="exchange with a Sumitsubo Reader device: take in its reviews, send it the deck")
-    s.add_argument("where", nargs="?", default="http://sumitsubo.local",
-                   help="the device's address while it shows File Transfer (default http://sumitsubo.local), or the folder of its card in a reader")
+    s.add_argument("where", nargs="?",
+                   help="the device's address while it shows File Transfer (default http://sumitsubo.local; a profile's reader is at http://sumitsubo-NAME.local), or the folder of its card in a reader")
+    s.add_argument("--force", action="store_true", help="also when the card was last written by another profile")
     s = sub.add_parser("card-setup", help="prepare a card for a Sumitsubo Reader once: Matcha's Japanese dictionary and fonts, and the deck")
     s.add_argument("card", help="the folder of the card in a reader (or the folder the simulator uses)")
+    s.add_argument("--force", action="store_true", help="also when the card was last written by another profile")
     s.add_argument("--no-fonts", action="store_true", help="leave out the Japanese fonts (95 MB); the built-in font is plainer and lacks rare kanji")
     sub.add_parser("paper", help="fetch NDLOCR-Lite, the reader for photographed pages, by itself (setup does this too)")
     s = sub.add_parser("add", help="add and process a source: a link, a file, or text")
@@ -81,6 +88,47 @@ def main(argv=None):
     s.add_argument("n", type=int, choices=range(0, 6))
     a = ap.parse_args(argv)
 
+    import os  # noqa: PLC0415
+    if a.profile is not None:
+        os.environ["SUMITSUBO_PROFILE"] = "" if a.profile in ("", "default") else a.profile.strip().lower()
+    known = {p["name"] for p in config.profiles()}
+    if config.profile() not in known:
+        raise SystemExit(f"There is no profile named {config.profile()}. Create it with: sumitsubo profile add {config.profile()}")
+    if a.cmd == "profile":
+        if a.action == "add":
+            if not a.name:
+                raise SystemExit("Give the new profile a name: sumitsubo profile add NAME")
+            try:
+                made = config.add_profile(a.name)
+            except ValueError as e:
+                raise SystemExit(str(e)) from None
+            print(f"Created the profile {made['name']} in {made['path']}.")
+            print(f"Build its dictionary once:   sumitsubo --profile {made['name']} setup")
+            print(f"Then use it:                 sumitsubo --profile {made['name']} serve     (http://127.0.0.1:{made['port']})")
+            return
+        for p in config.profiles():
+            mark = "*" if p["name"] == config.profile() else " "
+            print(f"{mark} {p['name'] or 'default':20s}  http://127.0.0.1:{p['port']}   {p['path']}")
+        return
+    if a.cmd == "serve" and a.all:
+        import subprocess  # noqa: PLC0415
+        import sys  # noqa: PLC0415
+        if a.phone or a.port:
+            raise SystemExit("--all gives every profile its own port; use it without --port and --phone.")
+        procs = []
+        for p in config.profiles():
+            if not (p["path"] / "dict.sqlite").exists():
+                print(f"Skipping {p['name'] or 'default'}: no dictionary yet (sumitsubo --profile {p['name'] or 'default'} setup).")
+                continue
+            procs.append(subprocess.Popen([sys.executable, "-m", "sumitsubo", "--profile", p["name"] or "default", "serve", "--host", a.host]))
+        try:
+            for pr in procs:
+                pr.wait()
+        except KeyboardInterrupt:
+            for pr in procs:
+                pr.terminate()
+        return
+
     if a.cmd == "setup":
         dictdata.build(a.jmdict, a.kanjidic, a.jlpt_dir, a.from_jamdict)
         db.init()
@@ -118,9 +166,9 @@ def main(argv=None):
             analyze.rebuild_cards(con)
     if a.cmd == "serve":
         import uvicorn  # noqa: PLC0415
-        import os  # noqa: PLC0415
+        a.port = a.port or config.port()
         os.environ["SUMITSUBO_PORT"] = str(a.port)
-        print(f"Sumitsubo is at http://127.0.0.1:{a.port}   (data: {config.data_dir()})")
+        print(f"Sumitsubo{' (' + config.profile() + ')' if config.profile() else ''} is at http://127.0.0.1:{a.port}   (data: {config.data_dir()})")
         if a.phone:
             from . import web  # noqa: PLC0415
             os.environ["SUMITSUBO_PHONE"] = "1"
@@ -147,17 +195,29 @@ def main(argv=None):
     elif a.cmd == "sync":
         from . import device  # noqa: PLC0415
 
-        with db.session() as con:
-            if a.where.startswith("http"):
-                device.sync_wifi(con, a.where, print, _engine)
-                print("The device has the new deck. Leave File Transfer and open Study.")
-            else:
-                st, out = device.sync_folder(con, Path(a.where).expanduser(), print, _engine)
-                print(f"Wrote the deck to {out}.")
+        a.where = a.where or f"http://{config.reader_host()}.local"
+        try:
+            with db.session() as con:
+                if a.where.startswith("http"):
+                    device.sync_wifi(con, a.where, print, _engine, force=a.force)
+                    print("The device has the new deck. Leave File Transfer and open Study.")
+                else:
+                    st, out = device.sync_folder(con, Path(a.where).expanduser(), print, _engine, force=a.force)
+                    print(f"Wrote the deck to {out}.")
+        except device.OtherProfile as e:
+            raise SystemExit(str(e)) from None
+        except OSError as e:
+            if not a.where.startswith("http"):
+                raise
+            raise SystemExit(f"No device answered at {a.where} ({getattr(e, 'reason', e)}). Put the reader on File Transfer, on the "
+                             "same network as this computer, and check the address it shows.") from None
     elif a.cmd == "card-setup":
         from . import device  # noqa: PLC0415
-        with db.session() as con:
-            device.card_setup(con, Path(a.card), print, fonts=not a.no_fonts)
+        try:
+            with db.session() as con:
+                device.card_setup(con, Path(a.card), print, fonts=not a.no_fonts, force=a.force)
+        except device.OtherProfile as e:
+            raise SystemExit(str(e).replace("sync ...", "card-setup ...")) from None
         print("The card is ready. Later, `sumitsubo sync` with the same folder keeps it up to date.")
     elif a.cmd == "paper":
         from . import ndl  # noqa: PLC0415

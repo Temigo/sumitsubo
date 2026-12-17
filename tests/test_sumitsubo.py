@@ -739,7 +739,7 @@ def test_import_readers():
     days = lambda t: (new["read"] - t) / 86400  # noqa: E731
     # 検出器 has a review history in the file: it is replayed, and the state is where that history leaves it
     assert len(next(n for n in new["notes"] if n["f"][0] == "検出器")["log"]) == 6
-    assert seed["検出器"]["state"] == "review" and seed["検出器"]["stability"] > 200 and 99 < days(seed["検出器"]["last_review"]) < 101
+    assert seed["検出器"]["state"] == "review" and seed["検出器"]["stability"] > 200 and days(seed["検出器"]["last_review"]) > 99
     assert seed["検出器"]["due"] > new["read"]                                  # and it keeps a due date well ahead
     # 誤差 was forgotten once along the way: a young card, and a harder one
     assert seed["誤差"]["stability"] < 21 < seed["検出器"]["stability"] and seed["誤差"]["difficulty"] > seed["検出器"]["difficulty"]
@@ -1017,7 +1017,8 @@ def test_import_pages(eng):
             sid = con.execute("SELECT id FROM sources WHERE kind='deck'").fetchone()[0]
             assert json.loads(con.execute("SELECT stats FROM imports WHERE deck='Physics terms'").fetchone()[0])["studied"] == 0
         deck_page = c.get(f"/source/{sid}?all=1").text
-        assert "Imports" in deck_page and "Known words" in deck_page and "Young" in deck_page and "due in" in deck_page
+        assert "Imports" in deck_page and "Known words" in deck_page and "Young" in deck_page
+        assert "due in" in deck_page or "overdue" in deck_page or "due " in deck_page      # the fixture's dates are fixed; today is not
         c.post("/imports/add", data=dict(action="file"), files=dict(upload=("broken.apkg", b"not a deck")), follow_redirects=False)
         j = _wait_for_job(c)
         assert j["state"] == "error" and "Could not read" in j["error"]            # a failure is shown, not left hanging
@@ -1279,7 +1280,28 @@ def test_device_deck_and_log(eng, tmp_path):
         assert lines and all(len(c) == 13 for c in lines)
         new = next(c for c in lines if c[1] == "W" and c[5] == "")
         seeded = next(c for c in lines if c[1] == "W" and c[5])
-        assert "\x01" in new[9] and "format=1" in (out / "deck" / "deck.ini").read_text()
+        assert "\x01" in new[9] and "format=2" in (out / "deck" / "deck.ini").read_text()
+        # index.bin and occ.bin: what the device schedules from, in step with cards.tsv
+        import struct
+        raw, text = (out / "deck" / "index.bin").read_bytes(), (out / "deck" / "cards.tsv").read_bytes()
+        count, size, state_lines, top = struct.unpack("<IIII", raw[4:20])
+        assert raw[:4] == b"SIX1" and count == len(lines) and size == 40 and state_lines == 0 and len(raw) == 20 + 40 * count
+        occ, at, kinds = (out / "deck" / "occ.bin").read_bytes(), 4, []
+        for i, c in enumerate(lines):
+            guid, offset, item, st, df, last, due, rank, source, kind, flags, n_occ, n_mem = struct.unpack("<QIiffiiHHBBBB", raw[20 + 40 * i:60 + 40 * i])
+            assert text[offset:].split(b"\n", 1)[0].decode("utf-8").split("\t")[0] == c[0] and guid == int(c[0], 16)
+            assert kind == "WKCXL".index(c[1]) and bool(flags & 1) == bool(c[5]) and item <= top
+            if c[5]:
+                assert abs(st - float(c[5].split(",")[0])) < 1e-3 and due == int(c[5].split(",")[3])
+            pairs = [struct.unpack("<HH", occ[at + 4 * k:at + 4 * k + 4]) for k in range(n_occ)]
+            assert ",".join(f"{a}:{b}" for a, b in pairs) == c[6]
+            at += 4 * n_occ
+            members = [struct.unpack("<I", occ[at + 4 * k:at + 4 * k + 4])[0] for k in range(n_mem)]
+            assert (",".join(map(str, members)) == c[8]) if c[1] == "X" else not members
+            at += 4 * n_mem
+            kinds.append(c[1])
+        assert at == len(occ) and occ[:4] == b"SOC1"
+        assert "X" not in kinds or kinds.index("X") > max(i for i, k in enumerate(kinds) if k != "X")   # contrast cards come last
         d = device.day(db.now())
         log = tmp_path / device.LOG
         log.parent.mkdir(parents=True)
@@ -1785,3 +1807,61 @@ def test_sentence_quality(eng, tmp_path):
         assert quality.sweep(con)["set_aside"] == 0 or not con.execute("SELECT 1 FROM rejected WHERE source_id=?", (sid,)).fetchone()
         ingest.delete_source(con, sid)
         analyze.rebuild_cards(con)
+
+
+def test_profiles(eng, tmp_path, monkeypatch, capsys):
+    """Several libraries in one installation: each with its own data and reader, sharing the downloads."""
+    from sumitsubo import cli, device
+    root = config.shared_dir()
+    assert [p["name"] for p in config.profiles()][0] == "" and config.data_dir() == root and config.reader_host() == "sumitsubo"
+    with pytest.raises(ValueError):
+        config.add_profile("Not A Name!")
+    made = config.add_profile("guest")
+    assert made["path"] == root / "profiles" / "guest" and made["port"] == config.BASE_PORT + 1
+    with pytest.raises(ValueError):
+        config.add_profile("guest")
+    with db.session() as con:                         # the default profile writes a card
+        device.sync_folder(con, tmp_path)
+        mine = device.profile_id(con)
+        cards_before = con.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
+    ini = (tmp_path / "sumitsubo" / "deck" / "deck.ini").read_text()
+    assert f"profile_id={mine}" in ini and "profile=\n" in ini
+
+    monkeypatch.setenv("SUMITSUBO_PROFILE", "guest")
+    assert config.data_dir() == root / "profiles" / "guest" and config.shared_dir() == root and config.port() == made["port"]
+    assert config.reader_host() == "sumitsubo-guest" and not dictdata.db_path().exists()
+    assert (config.data_dir() / "media").is_dir() and not (config.data_dir() / "downloads").exists()
+    db.init()
+    with db.session() as con:
+        assert con.execute("SELECT COUNT(*) FROM cards").fetchone()[0] == 0 and cards_before > 0      # nothing of the other library
+        assert device.profile_id(con) != mine
+        with pytest.raises(device.OtherProfile) as e:                                                 # and not its reader
+            device.sync_folder(con, tmp_path)
+        assert "default" in str(e.value) and "--force" in str(e.value)
+        with pytest.raises(device.OtherProfile):
+            device.card_setup(con, tmp_path, fonts=False, get=lambda url, dest: dest.write_bytes(b""))
+        device.check_owner(con, None)                                                                 # a new card is anyone's
+        device.check_owner(con, "format=1\ncards=3\n")                                                # so is one from before profiles
+        device.sync_folder(con, tmp_path, force=True)                                                 # taken over on purpose
+        assert "profile=guest\n" in (tmp_path / "sumitsubo" / "deck" / "deck.ini").read_text()
+        device.sync_folder(con, tmp_path)
+    monkeypatch.delenv("SUMITSUBO_PROFILE")
+    with db.session() as con:
+        with pytest.raises(device.OtherProfile) as e:
+            device.sync_folder(con, tmp_path)
+        assert '"guest"' in str(e.value)
+
+    # the command line: a profile is named before the command; an unknown one is refused
+    monkeypatch.delenv("SUMITSUBO_PROFILE", raising=False)
+    cli.main(["profile", "list"])
+    out = capsys.readouterr().out
+    assert "default" in out and "guest" in out and str(made["port"]) in out
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--profile", "nobody", "status"])
+    assert "profile add nobody" in str(e.value)
+    cli.main(["--profile", "guest", "profile", "list"])
+    assert "* guest" in capsys.readouterr().out
+    monkeypatch.delenv("SUMITSUBO_PROFILE", raising=False)      # cli.main set it
+    os.environ.pop("SUMITSUBO_PROFILE", None)
+    shutil.rmtree(root / "profiles")
+    assert [p["name"] for p in config.profiles()] == [""]

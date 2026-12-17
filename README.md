@@ -31,7 +31,8 @@ detail of your cards, Anki is the better tool.
   Anki with memory states and review history. Everything runs on your own computer, with no account.
 - **A reader device.** With [Sumitsubo Reader](https://github.com/Temigo/sumitsubo-reader) on a
   pocket e-ink reader, you review the cards there and read your books with what you know applied:
-  how readable a book is, which words are new, which furigana you no longer need.
+  how readable a book is, which words are new, which furigana you no longer need. It works on an
+  Xteink X3 (tested).
 
 <p align="center">
   <img src="docs/images/cards.png" width="420" alt="Cards: a word with every sentence it can be shown with">
@@ -77,6 +78,11 @@ Everything is also on the command line: `sumitsubo add paper.pdf`, `sumitsubo st
 
 There is no login. The program listens on this computer only, unless you start it with `--phone`
 (to send page photos from a phone) or `--host 0.0.0.0`; do the latter only on a network you trust.
+
+**On another computer, or for several people:** Sumitsubo can run on one machine and be used
+from another through the browser, and one installation can hold several separate libraries
+(`sumitsubo profile add NAME`). See [On another computer](docs/guide.md#on-another-computer) and
+[Profiles](docs/guide.md#profiles).
 
 ## More
 

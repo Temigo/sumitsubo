@@ -296,6 +296,9 @@ reviewed. This program prepares its card and exchanges with it.
     sumitsubo sync /media/card           # the card in a card reader
     sumitsubo sync                       # over Wi-Fi, with the device on File Transfer (http://sumitsubo.local)
 
+Study and Word Lookup have been used on an Xteink X3 with a deck of about 12,000 cards, synced
+through a card reader. Syncing over Wi-Fi has only been tried with the simulator.
+
 The Reader page has the same thing as a button, with a box for the address or the folder. A sync:
 
 - **takes in the reviews**, of word, kanji and collocation cards and of contrast cards (each
@@ -332,6 +335,50 @@ checked by the tests, but it has not been opened in Anki itself.
 
 The whole device log is read each time and gives the same result each time.
 
+## On another computer
+
+Everything you have added lives in the data folder, with every file path inside it, so the folder
+can be moved as it is. To use Sumitsubo from a laptop while it runs on another machine (a desktop
+with a GPU for speech recognition, say), keep one copy there and reach it through the browser:
+
+    rsync -a ~/.local/share/sumitsubo/ desktop:.local/share/sumitsubo/    # once, with Sumitsubo stopped on both
+    ssh desktop sumitsubo serve                                          # there
+    ssh -L 8378:localhost:8378 desktop                                   # here; then open http://localhost:8378
+
+- **Keep one copy.** Two copies changed separately cannot be merged, and a reader must always
+  sync with the same one.
+- **Use the tunnel** (or a private network such as Tailscale) and not `--host 0.0.0.0`: there is
+  no login.
+- **Files added in the browser are uploaded** to the machine that runs Sumitsubo, so recordings
+  are transcribed there.
+- **The reader syncs with that machine:** over Wi-Fi from the Reader page, or with its card in
+  that machine's card reader.
+
+## Profiles
+
+One installation can hold several libraries, each with its own sources, cards, progress, settings
+and reader: one per person, or one per reader.
+
+    sumitsubo profile add anna               # create it
+    sumitsubo --profile anna setup           # build its dictionary (nothing is downloaded again)
+    sumitsubo --profile anna serve           # its pages, on a port of its own (shown by: sumitsubo profile)
+    sumitsubo --profile anna sync /media/card
+    sumitsubo serve --all                    # every profile at once, each on its port
+
+- `--profile NAME` goes before the command and works with every command. Without it you are in
+  the default profile, which is what you had before profiles existed.
+- With more than one profile, a selector at the foot of the left column switches between them.
+  It leads to the other profile's port, so that profile must be running (`serve --all`), and
+  through an SSH tunnel each port needs forwarding: `ssh -L 8378:localhost:8378 -L 8379:localhost:8379 desktop`.
+- A profile's data is in `profiles/NAME` inside the data folder. The downloads and the engines
+  for speech and page photos are shared; everything else, the dictionary and glossaries included,
+  is the profile's own.
+- **Each reader belongs to one profile.** A sync writes the profile into the deck, and a sync
+  from another profile is refused with a message saying whose reader it is (`--force` takes it
+  over). A reader of a named profile answers at `http://sumitsubo-NAME.local` on Wi-Fi, so two
+  readers can be on the same network; this needs Sumitsubo Reader firmware from 17 December
+  2026 or later.
+
 ## Command line
 
 sumitsubo add "https://www.youtube.com/watch?v=..." --tags "physics/detector, seminar"
@@ -357,6 +404,8 @@ sumitsubo add "https://www.youtube.com/watch?v=..." --tags "physics/detector, se
     sumitsubo export-anki physics.apkg --tag physics --deck Physics
     sumitsubo export-anki mixed.apkg --source 1 --source 3 --one-deck --kind word
     sumitsubo pack
+    sumitsubo profile                              # the profiles, and the port of each
+    sumitsubo --profile anna status                # any command, in another profile
 
 ## How it works
 

@@ -105,6 +105,7 @@ def _save_upload(up: UploadFile | None, folder: str) -> Path | None:
     if up is None or not up.filename:
         return None
     dest = config.data_dir() / folder / Path(up.filename).name
+    dest.parent.mkdir(parents=True, exist_ok=True)
     with open(dest, "wb") as f:
         shutil.copyfileobj(up.file, f, 1024 * 1024)
     return dest
@@ -164,6 +165,8 @@ def _nav() -> dict:
 def page(request: Request, name: str, **ctx):
     ctx.setdefault("ready", dictdata.db_path().exists())
     ctx.setdefault("nav", _nav())
+    ctx.setdefault("profile", config.profile())
+    ctx.setdefault("profiles", config.profiles())
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -278,7 +281,7 @@ async def add(request: Request, target: str = Form(""), text: str = Form(""), ti
 def sync(where: str = Form("")):
     """Exchange with the reader device, from the Library page: the same as `sumitsubo sync`."""
     from . import device  # noqa: PLC0415
-    where = where.strip() or "http://sumitsubo.local"
+    where = where.strip() or f"http://{config.reader_host()}.local"
 
     def work(progress):
         said = []
@@ -886,7 +889,7 @@ def settings_save(level: str = Form(""), gloss_dict: str = Form("")):
 @app.get("/reader", response_class=HTMLResponse)
 def reader_page(request: Request):
     with db.session() as con:
-        return page(request, "reader.html", tab="sync", address=db.setting(con, "device_address") or "http://sumitsubo.local",
+        return page(request, "reader.html", tab="sync", address=db.setting(con, "device_address") or f"http://{config.reader_host()}.local",
                     last=json.loads(db.setting(con, "last_sync") or "null"))
 
 

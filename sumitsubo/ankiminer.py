@@ -29,7 +29,7 @@ def _exe() -> list[str]:
 def _env() -> dict:
     env = dict(os.environ)
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    env["ANKI_MINER_HOME"] = str(config.data_dir() / "anki-miner")
+    env["ANKI_MINER_HOME"] = str(config.shared_dir() / "anki-miner")
     Path(env["ANKI_MINER_HOME"]).mkdir(parents=True, exist_ok=True)
     return env
 

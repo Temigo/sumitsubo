@@ -26,7 +26,7 @@ _JAEDGE = r"぀-ヿ㐀-鿿＀-￯　-〿"
 
 
 def home() -> Path:
-    return config.data_dir() / "engines" / "ndlocr-lite"
+    return config.shared_dir() / "engines" / "ndlocr-lite"
 
 
 def available() -> bool:

@@ -2,7 +2,9 @@
 
 One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send over Wi-Fi):
 
-    deck.ini      key=value: format, the day it was written, the settings the device follows
+    deck.ini      key=value: format, the day it was written, the settings the device follows, and the
+                  profile it was written from (the device names itself after it on the network;
+                  sync refuses a card that another profile wrote)
     sources.tsv   one line per source: id, priority, title, and what the device needs for "readable"
     cards.tsv     one line per card, twelve tab-separated columns:
                   0 id  1 kind (W word, K kanji, C collocation, X contrast, L listening)  2 item  3 rank
@@ -12,6 +14,10 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
                   "source~place~text"; K: words "word~reading~meaning"; X: members
                   "head~word~reading~meaning~role~sentence")  10 meaning, senses separated by " | "
                   11 extra (W: register; C: the hint; K: one sentence)
+
+    index.bin     what the device needs to schedule, a fixed 40 bytes per card in the order of cards.tsv,
+                  so that it never reads cards.tsv to find out what is due (see write_index)
+    occ.bin       per card, in the same order: its occurrences, and a contrast card's member items
 
 Plain text, one record per line, so the device can read a card without holding the deck in memory
 and without a JSON parser. The firmware's reader is lib/Sumitsubo/Deck.cpp in the sumitsubo-reader
@@ -27,7 +33,7 @@ from pathlib import Path
 
 from . import analyze, cards, config, contrast, db, memory
 
-FORMAT = 1
+FORMAT = 2            # 2: index.bin and occ.bin (the device no longer holds every card in memory)
 KIND = dict(word="W", kanji="K", colloc="C", listen="L")
 T0, T1, R0, R1, R2, SEP = "\x01", "\x02", "\x03", "\x04", "\x05", "\x1f"
 
@@ -285,6 +291,73 @@ def write_big(con, root: Path, chars: set) -> int:
     return len(records)
 
 
+class OtherProfile(RuntimeError):
+    """The card or device was last written by another profile."""
+
+
+def profile_id(con) -> str:
+    """What tells this profile's decks from another's: made once, kept in its database."""
+    import secrets  # noqa: PLC0415
+    pid = db.setting(con, "profile_id")
+    if not pid:
+        pid = secrets.token_hex(4)
+        db.set_setting(con, "profile_id", pid)
+    return pid
+
+
+def check_owner(con, deck_ini: str | None, force: bool = False) -> None:
+    """Refuse a card whose deck another profile wrote: its reviews would be taken for this one's.
+    A card with no deck, or one from before profiles, belongs to whoever syncs it first."""
+    if force or not deck_ini:
+        return
+    vals = dict(line.split("=", 1) for line in deck_ini.splitlines() if "=" in line)
+    theirs = vals.get("profile_id", "").strip()
+    if theirs and theirs != profile_id(con):
+        name = vals.get("profile", "").strip() or "default"
+        mine = config.profile() or "default"
+        raise OtherProfile(f"This reader belongs to the profile \"{name}\", and you are working in \"{mine}\". "
+                           f"Sync it there (sumitsubo --profile {name} sync ...), or add --force to take it over: "
+                           "its reviews will then count for this profile.")
+
+
+KIND_CODE = dict(W=0, K=1, C=2, X=3, L=4)     # as enum Kind in lib/Sumitsubo/Deck.h
+
+
+def write_index(root: Path, index: list) -> None:
+    """index.bin and occ.bin: what the device schedules from. A reader has too little memory to hold
+    a record for every card, so it goes through these two files instead, a block at a time.
+
+    index.bin: "SIX1", then four uint32 (cards, bytes per record = 40, lines of the device's log
+    already counted in the states below = 0, the largest item id), then one record per card, in
+    the order of cards.tsv:
+        uint64 id   uint32 offset of its line in cards.tsv   int32 item
+        float32 stability, float32 difficulty, int32 last day, int32 due day (the starting state; 0 = new)
+        uint16 rank   uint16 first source   uint8 kind   uint8 flags (1 has a starting state, 2 saved in the reader)
+        uint8 occurrences   uint8 members
+    occ.bin: "SOC1", then per card, in the same order: its occurrences as (uint16 source, uint16
+    count), then a contrast card's member items as uint32. Contrast cards come after all others."""
+    import struct  # noqa: PLC0415
+    recs, occs, top = bytearray(), bytearray(b"SOC1"), 0
+    for guid, kind, item, rank, source, seed, occ, first, offset, members in index:
+        st = df = 0.0
+        last = due = 0
+        parts = str(seed).split(",") if seed else []
+        if len(parts) == 4:
+            st, df, last, due = float(parts[0]), float(parts[1]), int(parts[2]), int(parts[3])
+        pairs = [(int(a), int(b)) for a, b in (x.split(":") for x in str(occ).split(",") if ":" in x)][:255]
+        members = members[:255]
+        top = max([top, int(item or 0)] + members)
+        recs += struct.pack("<QIiffiiHHBBBB", int(guid, 16), offset, int(item or 0), st, df, last, due,
+                            min(65535, int(rank or 0)), min(65535, int(source or 0)), KIND_CODE.get(kind, 5),
+                            (1 if len(parts) == 4 else 0) | (2 if first else 0), len(pairs), len(members))
+        for a, b in pairs:
+            occs += struct.pack("<HH", min(65535, a), min(65535, b))
+        for m in members:
+            occs += struct.pack("<I", m)
+    (root / "index.bin").write_bytes(b"SIX1" + struct.pack("<IIII", len(index), 40, 0, top) + bytes(recs))
+    (root / "occ.bin").write_bytes(bytes(occs))
+
+
 def write(con, dest: Path | None = None) -> Path:
     root = (dest or config.data_dir() / "device") / "sumitsubo" / "deck"
     root.mkdir(parents=True, exist_ok=True)
@@ -294,9 +367,16 @@ def write(con, dest: Path | None = None) -> Path:
     now, n = db.now(), 0
     with_card = set()
     large: set = set()                                  # the characters shown large on kanji cards
+    index: list = []                                    # per card, for index.bin and occ.bin
+    at = 0                                              # bytes written to cards.tsv so far
     with open(root / "cards.tsv", "w", encoding="utf-8", newline="\n") as f:
         def line(*cols):
-            f.write("\t".join(_clean(c) if i not in (9,) else str(c) for i, c in enumerate(cols)) + "\n")
+            nonlocal at
+            text = "\t".join(_clean(c) if i not in (9,) else str(c) for i, c in enumerate(cols)) + "\n"
+            f.write(text)
+            members = [int(x) for x in str(cols[8]).split(",") if x.strip().isdigit()] if cols[1] == "X" else []
+            index.append((cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], cols[12] == "1", at, members))
+            at += len(text.encode("utf-8"))
         for c in con.execute("SELECT c.* FROM cards c JOIN items i ON i.id=c.item_id WHERE i.band<>'suspended' ORDER BY c.source_id, c.rank"):
             v = cards.view(con, c)
             k = KIND[v["kind"]]
@@ -357,13 +437,15 @@ def write(con, dest: Path | None = None) -> Path:
                                      WHERE c.source_id=? AND c.kind IN ('word','colloc')""", (s["id"],)).fetchone()
             f.write("\t".join(str(x) for x in (s["id"], s["priority"] or 2, _clean(s["title"]), total, round(fixed * 1000),
                                                 round((added or {}).get("readable", 0) * 10), started[0] or 0, started[1] or 0)) + "\n")
+    write_index(root, index)
     write_reader_link(con, root)
     write_big(con, root, large)
     (root / "deck.ini").write_text("\n".join(f"{k}={v}" for k, v in dict(
         format=FORMAT, written_day=day(now), cards=n, log_lines=int(db.setting(con, "device_log_lines") or 0),
         daily_new=int(db.setting(con, "daily_budget") or 15),
         more_new=db.setting(con, "more_new") or "once", more_count=5,
-        contrast_when=db.setting(con, "contrast_when") or "mixup").items()) + "\n", encoding="utf-8")
+        contrast_when=db.setting(con, "contrast_when") or "mixup",
+        profile=config.profile(), profile_id=profile_id(con)).items()) + "\n", encoding="utf-8")
     return root.parent
 
 
@@ -543,13 +625,14 @@ PACKS = (   # name, address, the folder it adds to the card, a file that shows i
 )
 
 
-def card_setup(con, card: Path, say=print, fonts: bool = True, get=None) -> Path:
+def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: bool = False) -> Path:
     """Put on a card what a Sumitsubo Reader needs once: Matcha's Japanese dictionary and fonts (from
     Matcha's own release files), and the deck. What is there already is left alone."""
     import urllib.request  # noqa: PLC0415
     import zipfile  # noqa: PLC0415
     card = Path(card).expanduser()
     card.mkdir(parents=True, exist_ok=True)
+    check_owner(con, _deck_ini(card), force)
 
     def fetch(url: str, dest: Path):
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Sumitsubo"}), timeout=120) as r, open(dest, "wb") as f:
@@ -562,7 +645,7 @@ def card_setup(con, card: Path, say=print, fonts: bool = True, get=None) -> Path
         if there:
             say(f"Already on the card: {what.split(',')[0].split(' (')[0]}.")
             continue
-        z = config.data_dir() / "downloads" / url.rsplit("/", 1)[1]
+        z = config.shared_dir() / "downloads" / url.rsplit("/", 1)[1]
         if not z.exists():
             say(f"Downloading {what} ...")
             part = z.with_suffix(".part")
@@ -665,10 +748,16 @@ def told(st: dict | None, saved: dict | None) -> list[str]:
     return out
 
 
-def sync_folder(con, card: Path, say=lambda s: None, engine=None) -> tuple[dict | None, Path]:
+def _deck_ini(card: Path) -> str | None:
+    f = card / "sumitsubo" / "deck" / "deck.ini"
+    return f.read_text(encoding="utf-8", errors="replace") if f.exists() else None
+
+
+def sync_folder(con, card: Path, say=lambda s: None, engine=None, force: bool = False) -> tuple[dict | None, Path]:
     """A card (or a copy of one) in a folder: take in its log and the words saved in the reader, then
     write the deck and copy the books that are not there yet."""
     import shutil  # noqa: PLC0415
+    check_owner(con, _deck_ini(card), force)
     log = card / LOG
     stats = read_log(con, keep_log(log.read_text(encoding="utf-8", errors="replace"))) if log.exists() else None
     words = card / SAVED
@@ -693,7 +782,7 @@ def _http(url: str, data: bytes | None = None, headers: dict | None = None, time
         return r.read()
 
 
-def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None) -> dict | None:
+def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None, force: bool = False) -> dict | None:
     """Over Wi-Fi, with the device on its File Transfer screen: fetch the log, take it in, send the
     deck. Uses the web server Matcha already has (docs/webserver-endpoints.md there)."""
     import tempfile  # noqa: PLC0415
@@ -703,6 +792,11 @@ def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None)
     base = base.rstrip("/")
     status = json.loads(_http(base + "/api/status", timeout=10))
     say(f"Found a device: {status.get('device', '?')}, firmware {status.get('version', '?')}.")
+    try:
+        check_owner(con, _http(base + "/download?path=" + urllib.parse.quote("/sumitsubo/deck/deck.ini"), timeout=20).decode("utf-8", "replace"), force)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:               # no deck there yet
+            raise
     stats = None
     try:
         text = _http(base + "/download?path=" + urllib.parse.quote("/" + LOG)).decode("utf-8", "replace")

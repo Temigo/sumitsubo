@@ -182,7 +182,7 @@ def _jamdict(path: str):
 def build(jmdict: str | None = None, kanjidic: str | None = None, jlpt_dir: str | None = None,
           from_jamdict: bool = False, quiet: bool = False) -> dict:
     """Download what is missing and build <data>/dict.sqlite. Returns counts."""
-    data, dl = config.data_dir(), config.data_dir() / "downloads"
+    data, dl = config.data_dir(), config.shared_dir() / "downloads"
     jlpt: dict[int, int] = {}
     for n in (1, 2, 3, 4, 5):
         f = Path(jlpt_dir) / f"n{n}.csv" if jlpt_dir else None

@@ -23,6 +23,7 @@ a { color:var(--accent) } a:hover { color:var(--ink) }
 .pane h3 { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--mute); font-weight:500; margin:0; padding:18px 12px 4px }
 .pane a.f { padding:6px 12px; color:var(--mute); font-weight:400 } .pane a.f.on { background:none; color:var(--fg); font-weight:600 }
 .pane .foot { margin-top:auto; font-size:12px; color:var(--mute); padding:12px 12px 0 }
+.pane .profile { display:block; width:100%; margin:0 0 10px; padding:5px 6px; font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:6px }
 main { flex:1; min-width:0; padding:18px 26px 26px; display:flex; flex-direction:column; gap:16px; max-width:1180px }
 main > * { margin-top:0; margin-bottom:0 }
 h1 { font-size:20px; font-weight:700; margin:0 } h2 { font-size:15px; margin:8px 0 0 }
@@ -100,7 +101,7 @@ b.hidden { border-bottom:2px solid var(--accent); padding:0 .15rem }
   {% for label, href, count, also in panes[section][1] %}{% set ns = namespace(on=path == href) %}{% for a in also %}{% if path.startswith(a) %}{% set ns.on = true %}{% endif %}{% endfor %}
   <a href="{{ href }}" class="{{ 'on' if ns.on }}"><span>{{ label }}</span><em>{{ count if count else '' }}</em></a>{% endfor %}
   {% block pane %}{% endblock %}
-  <div class="foot">{% if nav.synced %}Synced {{ nav.synced }}{% endif %}</div>
+  <div class="foot">{% if profiles|length > 1 %}<select class="profile" aria-label="Profile" title="Each profile has its own sources, progress and reader" onchange="location.href = location.protocol + '//' + location.hostname + ':' + this.value + '/'">{% for p in profiles %}<option value="{{ p.port }}"{{ ' selected' if p.name == profile }}>{{ p.name or 'default' }}</option>{% endfor %}</select>{% endif %}{% if nav.synced %}Synced {{ nav.synced }}{% endif %}</div>
 </aside>
 <main>
 {% if not ready %}<div class="note">The dictionary has not been built yet. Run <code>sumitsubo setup</code> in a terminal, then reload.</div>{% endif %}

@@ -87,7 +87,7 @@ def load(path) -> dict:
 
 def download(dest: Path | None = None, timeout: int = 180) -> Path:
     """Fetch Jiten's global list once and keep it in the data folder."""
-    dest = dest or config.data_dir() / "downloads" / LOCAL_NAME
+    dest = dest or config.shared_dir() / "downloads" / LOCAL_NAME
     req = urllib.request.Request(JITEN_CSV, headers={"User-Agent": "sumitsubo"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = r.read()
@@ -101,7 +101,7 @@ def install(path: str | None = None, refresh: bool = False) -> dict:
     """Load a frequency list: the given file, else the copy already downloaded, else download it."""
     if path:
         return load(path)
-    local = config.data_dir() / "downloads" / LOCAL_NAME
+    local = config.shared_dir() / "downloads" / LOCAL_NAME
     if refresh or not local.exists():
         download(local)
     return load(local)
