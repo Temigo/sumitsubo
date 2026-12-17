@@ -865,7 +865,9 @@ def settings(request: Request, note: str = "", tab: str = "general"):
         info["am_error"] = str(e)
     with db.session() as con:
         paper = dict(engine=pages.engine(), missing=pages.missing()) if tab == "engines" else {}
-    return page(request, "settings.html", v=vals, levels=LEVELS, info=info, note=note, data=str(config.data_dir()), paper=paper,
+    with db.session() as con:
+        speech = speech_status(con)
+    return page(request, "settings.html", v=vals, levels=LEVELS, info=info, note=note, data=str(config.data_dir()), paper=paper, speech=speech,
                 tab=tab if tab in ("general", "dictionaries", "engines") else "general")
 
 
@@ -1065,16 +1067,45 @@ def settings_frequency(upload: UploadFile | None = File(None), action: str = For
     return RedirectResponse("/settings?note=" + urllib.parse.quote(note), status_code=303)
 
 
+def _speech_progress() -> Path:
+    return config.data_dir() / "work" / "setup" / "progress.json"
+
+
+def speech_status(con) -> dict:
+    """What the Engines page says about speech recognition: installing (with what the installer last
+    reported), or how the last installation ended. The outcome is kept, so it is still there after
+    the program is restarted."""
+    if _state.get("speech") == "installing":
+        note = ""
+        try:
+            p = json.loads(_speech_progress().read_text(encoding="utf-8"))
+            if isinstance(p, dict):
+                parts = [str(p[k]) for k in ("stage", "step", "status", "message", "detail") if p.get(k)]
+                if isinstance(p.get("percent"), (int, float)):
+                    parts.append(f"{p['percent']:.0f}%")
+                note = " - ".join(parts)[:160]
+        except (OSError, ValueError):
+            pass
+        minutes = int((time.time() - _state.get("speech_started", time.time())) // 60)
+        return dict(busy=True, text=f"Installing ({minutes} min so far)" + (f": {note}" if note else ""))
+    return dict(busy=False, text=db.setting(con, "speech_status") or "")
+
+
 @app.post("/settings/speech")
 def settings_speech(model: str = Form("large-v3")):
     def run():
-        _state["speech"] = "installing"
+        _state["speech"], _state["speech_started"] = "installing", time.time()
         try:
-            res = ankiminer.setup_speech(model, config.data_dir() / "work" / "setup" / "progress.json")
+            res = ankiminer.setup_speech(model, _speech_progress())
             sm = (res.get("result") or {}).get("speech_model") or {}
-            _state["speech"] = f"{sm.get('status', 'unknown')}: {sm.get('message') or ''}"
+            status = str(sm.get("status", "unknown"))
+            done = f"{model}: {status}" + (f" ({sm['message']})" if sm.get("message") else "")
         except Exception as e:  # noqa: BLE001
-            _state["speech"] = f"failed: {e}"
-    threading.Thread(target=run, daemon=True).start()
-    time.sleep(0.2)
-    return RedirectResponse("/settings?note=Installing the speech model in the background. This can take a long time.", status_code=303)
+            done = f"{model}: failed ({str(e)[:300]})"
+        with db.session() as con:
+            db.set_setting(con, "speech_status", done + time.strftime(", %d %b %H:%M"))
+        _state["speech"] = "done"
+    if _state.get("speech") != "installing":
+        threading.Thread(target=run, daemon=True).start()
+        time.sleep(0.2)
+    return RedirectResponse("/settings/engines", status_code=303)

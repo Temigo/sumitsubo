@@ -21,7 +21,8 @@
 {% else %}
 <div class="toolbar"><h1>Engines</h1></div>
 <section class="box" style="max-width:720px">
-  <form class="setrow" style="border-top:0" method="post" action="/settings/speech"><span><b>Speech recognition</b><span class="small mute" style="display:block">For videos without captions and for recordings</span></span><select name="model" aria-label="Model"><option>large-v3</option><option>small</option></select><button>Install</button></form>
+  <form class="setrow" style="border-top:0" method="post" action="/settings/speech"><span><b>Speech recognition</b><span class="small mute" style="display:block">For videos without captions and for recordings</span>{% if speech.text %}<span class="small" style="display:block">{{ speech.text }}</span>{% endif %}</span><select name="model" aria-label="Model"><option>large-v3</option><option>small</option></select><button{{ ' disabled' if speech.busy }}>{{ 'Installing' if speech.busy else 'Install' }}</button></form>
+  {% if speech.busy %}<script>setTimeout(() => location.reload(), 5000);</script>{% endif %}
   <form class="setrow" method="post" action="/inbox/engine"><span><b>Page photos</b><span class="small mute" style="display:block">{{ 'NDLOCR-Lite' if paper.engine == 'ndl' else 'Tesseract' if paper.engine else 'not installed' }}{% if paper.missing %} &middot; {{ paper.missing }}{% endif %}</span></span>{% if paper.engine != 'ndl' %}<button>Install NDLOCR-Lite</button>{% endif %}</form>
   <div class="setrow"><span><b>Scanned PDFs</b><span class="small mute" style="display:block">{{ info.ocr }}</span></span></div>
   <div class="setrow"><span><b>Anki Miner</b><span class="small mute" style="display:block">{% if info.am_version %}{{ info.am_version }}{% else %}not available ({{ info.am_error }}){% endif %}</span></span></div>
