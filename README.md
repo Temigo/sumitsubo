@@ -56,6 +56,7 @@ system-wide and nothing needs sudo. Run it again after `git pull` to update; you
 `~/.local/share/sumitsubo` and is not touched.
 
 By hand, the same thing is `python3 -m venv .venv && . .venv/bin/activate && pip install -e . && sumitsubo setup`.
+With [uv](https://docs.astral.sh/uv/) installed, `install.sh` uses it instead of pip.
 
 ## Getting started
 
