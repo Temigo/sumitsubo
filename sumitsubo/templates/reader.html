@@ -19,6 +19,7 @@
   <div class="setrow"><span>New cards a day</span><input type="number" name="daily_budget" value="{{ daily }}" min="1" max="200" aria-label="New cards a day" style="width:80px"></div>
   <div class="setrow"><span>More new cards after a session</span><select name="more_new" aria-label="More new cards">{% for val, label in [('once', 'Offer once'), ('never', 'Never'), ('free', 'Freely')] %}<option value="{{ val }}" {{ 'selected' if more == val }}>{{ label }}</option>{% endfor %}</select></div>
   <div class="setrow"><span>Contrast cards</span><select name="contrast_when" aria-label="Contrast cards">{% for val, label in choices %}<option value="{{ val }}" {{ 'selected' if when == val }}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="setrow"><span>Reader's screen<span class="small mute" style="display:block">Picture-book pages are made to fit it</span></span><select name="reader_screen" aria-label="Reader's screen">{% for val, label in screens %}<option value="{{ val }}" {{ 'selected' if screen == val }}>{{ label }}</option>{% endfor %}</select></div>
   <div class="setrow"><span class="small mute">Sent with the deck at the next sync.</span><button class="primary">Save</button></div>
 </form>
 {% elif tab == 'books' %}

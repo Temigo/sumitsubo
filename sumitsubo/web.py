@@ -18,7 +18,7 @@ import segno
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import analyze, ankiminer, cards, config, contrast, db, dictdata, frequency, imports, ingest, memory, ndl, ocr, pages
+from . import analyze, ankiminer, cards, config, contrast, db, dictdata, frequency, imports, ingest, memory, ndl, ocr, pages, pagebook
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -264,7 +264,7 @@ def add_page(request: Request, way: str = "link", note: str = ""):
 @app.post("/add")
 async def add(request: Request, target: str = Form(""), text: str = Form(""), title: str = Form(""), tags: str = Form(""),
               series: str = Form(""), upload: UploadFile | None = File(None), media: UploadFile | None = File(None),
-              action: str = Form("add"), reader: str = Form(""), kept_media: str = Form("")):
+              action: str = Form("add"), reader: str = Form(""), pages: str = Form(""), kept_media: str = Form("")):
     up_path, media_path = _save_upload(upload, "media"), _save_upload(media, "media")
     media_path = str(media_path) if media_path else None
     if not media_path and kept_media and Path(kept_media).resolve().is_relative_to(config.data_dir().resolve()):
@@ -287,7 +287,7 @@ async def add(request: Request, target: str = Form(""), text: str = Form(""), ti
         return back(request)
     with db.session() as con:
         sid = ingest.add(con, target or None, text=text if not target else None, title=title.strip() or None,
-                         tags=tags, series=series.strip(), media=media_path, reader=bool(reader))
+                         tags=tags, series=series.strip(), media=media_path, reader=bool(reader), pages=bool(pages))
     _jobs.put(sid)
     return RedirectResponse("/", status_code=303)
 
@@ -916,13 +916,16 @@ def reader_study(request: Request, note: str = ""):
         from . import device  # noqa: PLC0415
         return page(request, "reader.html", tab="study", note=note, daily=db.setting(con, "daily_budget") or 15, more=db.setting(con, "more_new") or "once",
                     when=db.setting(con, "contrast_when") or "mixup", choices=contrast.WHEN,
-                    retention=round(device.retention(con) * 100), level=db.setting(con, "level"), levels=LEVELS)
+                    retention=round(device.retention(con) * 100), level=db.setting(con, "level"), levels=LEVELS,
+                    screen=db.setting(con, "reader_screen") or pagebook.DEFAULT_SCREEN, screens=[(k, v[0]) for k, v in pagebook.SCREENS.items()])
 
 
 @app.post("/reader/study")
 def reader_study_save(daily_budget: str = Form("15"), more_new: str = Form("once"), contrast_when: str = Form(""),
-                      retention: str = Form(""), level: str = Form("")):
+                      retention: str = Form(""), level: str = Form(""), reader_screen: str = Form("")):
     with db.session() as con:
+        if reader_screen in pagebook.SCREENS:
+            db.set_setting(con, "reader_screen", reader_screen)
         db.set_setting(con, "daily_budget", max(1, min(200, int(daily_budget or 15))))
         if retention.strip().isdigit():
             db.set_setting(con, "retention", f"{max(70, min(97, int(retention))) / 100:.2f}")

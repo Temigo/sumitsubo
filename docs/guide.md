@@ -253,8 +253,21 @@ Two things come out of it:
 Tick "Also send it to the reader device's library" when adding (or later, on the source's page) and
 the next `sumitsubo sync` puts the book in the `Books` folder of the device's card. The same box
 works for EPUB, text and Markdown files you add, which are sent as they are. Other kinds of source
-(videos, PDFs, web articles, page photos) are not sent. A book is sent once; removing the source
+(videos, web articles, page photos) are not sent. A book is sent once; removing the source
 here does not remove it from the device.
+
+### Picture books and graded readers (PDF)
+
+A book whose pages are the point, such as the free graded readers of
+[Tadoku](https://tadoku.org/japanese/en/free-books-en/), is best read as it is. Tick "A PDF
+picture book: send its pages" when adding the PDF (`sumitsubo add book.pdf --pages`) and it does
+both things: its sentences are read for the score and the cards, furigana left out, and the reader
+gets the book as its pages, where a word can be looked up by holding a finger on it or with Word
+Lookup from the menu. The pages are made to fit the screen named under Reader, Study settings
+(the Xteink X3 unless you change it). It works for a PDF with text of its own, not for a scan.
+
+Tadoku's free books are under CC BY-NC-ND 4.0: read them, share them unchanged with credit to
+NPO多言語多読, and do not pass on the copy made for your reader.
 
 While a source is read, the Library shows which step it is on (step 2 of 4: getting the text,
 analysing, storing the words, making cards; a fifth, cutting audio clips, for a recording) and a bar

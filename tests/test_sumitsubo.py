@@ -466,6 +466,47 @@ def test_pdf_text_by_number(eng, tmp_path):
         ingest.delete_source(con, sid)
 
 
+def test_picture_book(eng, tmp_path):
+    """A PDF picture book: furigana stays out of its sentences, and it goes to the reader as a book
+    of its pages, with the text of each page where a lookup can reach it."""
+    import struct, zipfile
+    from sumitsubo import device, pagebook
+    body = list(range(843, 863))
+    pdf = tmp_path / "picture.pdf"
+    pdf.write_bytes(_cid_pdf([(40, 700, 20, body[:10] + [635]),              # a line of the story
+                              (60, 722, 9, [845, 633, 847]),                  # furigana on top of it: small, kana only
+                              (40, 300, 20, body[10:20] + [635]),             # a second line, lower on the page
+                              (300, 20, 9, [247])]))                          # the page number
+    units = ingest.pdf_text(pdf)
+    assert [u["text"] for u in units] == ["あぃいぅうぇえぉおか。", "がきぎくぐけげこごさ。"]
+    with db.session() as con:
+        db.set_setting(con, "reader_screen", "480x800")
+        sid = ingest.add(con, str(pdf), title="Picture: book", pages=True)
+    ingest.process(sid, *eng)
+    with db.session() as con:
+        r = con.execute("SELECT status, message, book, to_reader, options FROM sources WHERE id=?", (sid,)).fetchone()
+        assert r["status"] == "done", r["message"]
+        assert r["to_reader"] == 1 and r["book"].endswith("Picture book.matcha") and json.loads(r["options"])["page_count"] == 1
+        book = config.resolve(r["book"])
+        assert book in device.books(con)
+        z = zipfile.ZipFile(book)
+        assert z.testzip() is None and all(i.compress_type == 0 for i in z.infolist())      # stored, as the reader needs
+        assert z.infolist()[0].filename == "matcha.idx" and z.read("matcha.idx")[:4] == b"MTCH"
+        assert {"panels.idx", "panels.dat", "page_0000.jpg", "toc.idx", "meta.bin"} <= set(z.namelist())
+        version, pages, at, size, w, h = struct.unpack("<IIIIHH", z.read("panels.idx"))
+        assert (version, pages, at) == (3, 1, 0) and w <= 480 and h <= 800 and (w == 480 or h == 800)
+        rec = z.read("panels.dat")
+        assert len(rec) == size and rec[0] == 1                                              # one panel: the page
+        x, y, pw, ph, texts, _, tl = struct.unpack_from("<HHHHBBH", rec, 2)
+        assert (x, y, pw, ph, texts, tl) == (0, 0, w, h, 2, 0)
+        bx, by, bw, bh, n = struct.unpack_from("<HHHHH", rec, 2 + 12 + 8)
+        assert rec[32:32 + n].decode() == "あぃいぅうぇえぉおか。" and 0 < bw <= w and by < h // 2   # no furigana, near the top
+        assert "Picture: book".encode() in z.read("meta.bin")
+        ingest.delete_source(con, sid)
+        db.set_setting(con, "reader_screen", "x3")
+    assert pagebook.screen("nonsense") == (528, 792)
+
+
 def test_web_pages(eng):
     from fastapi.testclient import TestClient
     from sumitsubo import web

@@ -55,6 +55,7 @@ def main(argv=None):
     s = sub.add_parser("add", help="add and process a source: a link, a file, or text")
     s.add_argument("target", nargs="?"), s.add_argument("--text"), s.add_argument("--title"), s.add_argument("--tags", default="")
     s.add_argument("--series", default=""), s.add_argument("--media", help="recording that goes with a subtitle file")
+    s.add_argument("--pages", action="store_true", help="a PDF picture book: send its pages to the reader as they are, with word lookup on them")
     s.add_argument("--reader", action="store_true", help="also send the book to the reader device at the next sync (Aozora Bunko links; EPUB, text and Markdown files)")
     sub.add_parser("status", help="list sources with their difficulty")
     sub.add_parser("tidy", help="check the sentences already in the library: remove stray symbols, set aside reference entries and other text that is not a sentence")
@@ -245,7 +246,7 @@ def main(argv=None):
     elif a.cmd == "add":
         dic, parser = _engine()
         with db.session() as con:
-            sid = ingest.add(con, a.target, text=a.text, title=a.title, tags=a.tags, series=a.series, media=a.media, reader=a.reader)
+            sid = ingest.add(con, a.target, text=a.text, title=a.title, tags=a.tags, series=a.series, media=a.media, reader=a.reader, pages=a.pages)
         ingest.process(sid, dic, parser)
         with db.session() as con:
             r = con.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()

@@ -44,8 +44,9 @@ def classify(target: str) -> str:
 
 
 def add(con, target: str | None = None, text: str | None = None, title: str | None = None, tags: str = "",
-        series: str = "", media: str | None = None, reader: bool = False) -> int:
-    """Register a source for processing and return its id. Files are copied into the data folder."""
+        series: str = "", media: str | None = None, reader: bool = False, pages: bool = False) -> int:
+    """Register a source for processing and return its id. Files are copied into the data folder.
+    pages: a PDF goes to the reader as a book of its pages (a picture book), and is sent."""
     data = config.data_dir()
     if text and not target:
         n = con.execute("SELECT COALESCE(MAX(id),0)+1 FROM sources").fetchone()[0]
@@ -73,7 +74,7 @@ def add(con, target: str | None = None, text: str | None = None, title: str | No
         media = str(dest)
     sid = con.execute("INSERT INTO sources(kind, title, origin, series, status, added, media, options, to_reader) VALUES(?,?,?,?,?,?,?,?,?)",
                       (kind, title, target if is_url(target) else config.rel(target), series, "queued", db.now(),
-                       config.rel(media) if media else None, json.dumps({}), int(bool(reader)))).lastrowid
+                       config.rel(media) if media else None, json.dumps(dict(pages=1) if pages else {}), int(bool(reader or pages)))).lastrowid
     db.set_tags(con, sid, tags)
     return sid
 
@@ -172,6 +173,15 @@ def sentences_for(src, set_stage=lambda s: None, dic=None, parser=None) -> tuple
     if isinstance(path, Path) and path.suffix.lower() in BOOK_EXT and src["id"]:
         updates["book"] = config.rel(path)       # a reader device opens this file as it is
     units, info = pdf_text(path) if is_pdf else [], {}      # a PDF: by its layout, with PDFium
+    if is_pdf and src["id"] and units and json.loads(dict(src).get("options") or "{}").get("pages"):
+        from . import pagebook  # noqa: PLC0415
+        set_stage("making the page book for the reader")
+        out = data / "books" / f"{src['id']}" / (" ".join(re.sub(r'[\\/:*?"<>|]+', " ", src["title"] or path.stem).split())[:60] + ".matcha")
+        with db.session() as con:
+            fit = pagebook.screen(db.setting(con, "reader_screen"))
+        made = pagebook.make(path, out, src["title"] or path.stem, fit=fit)
+        updates["book"] = config.rel(out)
+        updates["options"] = json.dumps(dict(pages=1, page_count=made["pages"]))
     if not units:
         try:
             units, info = ankiminer.units(path, work)
@@ -212,6 +222,29 @@ def _pdf_lines(textpage) -> list[dict]:
     return [ln for ln in lines if ln["left"] is not None]
 
 
+_KANA_ONLY = re.compile(r"[\u3040-\u30ff\u30fc\s\u3000]+")
+
+
+def pdf_body(lines: list[dict]) -> list[dict]:
+    """A page's lines without what is not its text: furigana and bare page numbers.
+
+    Furigana in a PDF is a line of its own: kana only, in smaller type, sitting on top of the line
+    it reads. Left in, it would be taken for sentences."""
+    out = []
+    for ln in lines:
+        text = ln["text"].strip()
+        if text.isdigit() or re.fullmatch(r"-\s*\d+\s*-", text):
+            continue
+        h = ln["top"] - ln["bottom"]
+        if _KANA_ONLY.fullmatch(text) and any(
+                b is not ln and (b["top"] - b["bottom"]) * 0.8 > h
+                and b["top"] - 0.5 * h <= ln["bottom"] <= b["top"] + 1.2 * h
+                and ln["left"] < b["right"] and ln["right"] > b["left"] for b in lines):
+            continue
+        out.append(ln)
+    return out
+
+
 def _pdf_paragraphs(lines: list[dict]) -> list[dict]:
     """One page's lines gathered into paragraphs, {text, lines, indented}: so that a heading, which
     has no full stop, is not run into the sentence under it.
@@ -234,10 +267,11 @@ def _pdf_paragraphs(lines: list[dict]) -> list[dict]:
     for a, b in zip(lines, lines[1:]):
         below = b["bottom"] < a["bottom"] - 0.3 * em           # not the top of another column
         resized = abs((a["top"] - a["bottom"]) - (b["top"] - b["bottom"])) > 0.08 * em
+        centred = (abs(a["left"] - b["left"]) > 0.8 * em
+                   and abs((a["left"] + a["right"]) - (b["left"] + b["right"])) < 1.6 * em)   # lines set on one axis
         ends = b["text"].startswith("\u3000") or resized or (below and (
-            abs(a["left"] - b["left"]) > 0.8 * em
-            or a["bottom"] - b["bottom"] > 1.5 * pitch
-            or a["right"] < b["right"] - 1.5 * em))
+            a["bottom"] - b["bottom"] > 1.5 * pitch
+            or (not centred and (abs(a["left"] - b["left"]) > 0.8 * em or a["right"] < b["right"] - 1.5 * em))))
         if ends:
             groups.append([])
         groups[-1].append(b)
@@ -248,7 +282,9 @@ def _pdf_paragraphs(lines: list[dict]) -> list[dict]:
             s = ln["text"].strip()
             text += (" " if text and s and text[-1].isascii() and text[-1].isalnum() and s[0].isascii() and s[0].isalnum() else "") + s
         if text:
-            out.append(dict(text=text, lines=len(g), indented=g[0]["text"].startswith("\u3000")))
+            # full: its last line runs to the edge of the page's text, as a line does that is cut off there
+            out.append(dict(text=text, lines=len(g), indented=g[0]["text"].startswith("\u3000"),
+                            full=len(g) > 1 and g[-1]["right"] >= max(ln["right"] for ln in lines) - 1.5 * em))
     return out
 
 
@@ -264,7 +300,8 @@ def _pdf_vertical(lines: list[dict]) -> list[dict]:
         if b["text"].startswith("\u3000") or a["foot"] > b["foot"] + 1.5 * em or abs((a["right"] - a["left"]) - (b["right"] - b["left"])) > 0.15 * em:
             groups.append([])
         groups[-1].append(b)
-    return [dict(text="".join(ln["text"].strip() for ln in g), lines=len(g), indented=g[0]["text"].startswith("\u3000")) for g in groups]
+    return [dict(text="".join(ln["text"].strip() for ln in g), lines=len(g), indented=g[0]["text"].startswith("\u3000"),
+                 full=len(g) > 1 and g[-1]["foot"] <= min(ln["foot"] for ln in lines) + 1.5 * em) for g in groups]
 
 
 def pdf_text(path: Path) -> list[dict]:
@@ -282,7 +319,7 @@ def pdf_text(path: Path) -> list[dict]:
     try:
         import pypdfium2  # noqa: PLC0415
         doc = pypdfium2.PdfDocument(str(path))
-        pages = [_pdf_lines(doc[i].get_textpage()) for i in range(len(doc))]
+        pages = [pdf_body(_pdf_lines(doc[i].get_textpage())) for i in range(len(doc))]
         doc.close()
     except Exception:  # noqa: BLE001 - whatever is wrong with the file, the scan reader is next
         return []
@@ -297,7 +334,7 @@ def pdf_text(path: Path) -> list[dict]:
     paras = [_pdf_paragraphs([ln for ln in lines if seen[bare(ln["text"])] < often or not bare(ln["text"])]) for lines in pages]
     done = lambda s: s[-1] in ocr._END          # noqa: E731, SLF001
     for here, after in zip(paras, paras[1:]):
-        cut = next((q for q in reversed(here) if q["lines"] > 1 and not done(q["text"])), None)
+        cut = next((q for q in reversed(here) if q.get("full") and not done(q["text"])), None)
         rest = next((q for q in after if q["lines"] > 1), None)
         if cut and rest and not rest["indented"] and all(q["lines"] == 1 or done(q["text"]) for q in here[here.index(cut) + 1:]):
             rest["text"] = cut["text"] + rest["text"]
