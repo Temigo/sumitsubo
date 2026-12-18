@@ -44,9 +44,10 @@ def classify(target: str) -> str:
 
 
 def add(con, target: str | None = None, text: str | None = None, title: str | None = None, tags: str = "",
-        series: str = "", media: str | None = None, reader: bool = False, pages: bool = False) -> int:
+        series: str = "", media: str | None = None, reader: bool = False, pages: bool = False, skip: str = "") -> int:
     """Register a source for processing and return its id. Files are copied into the data folder.
-    pages: a PDF goes to the reader as a book of its pages (a picture book), and is sent."""
+    pages: a PDF goes to the reader as a book of its pages (a picture book), and is sent.
+    skip: pages of a PDF whose text is not to be read, as "2, 11-12"."""
     data = config.data_dir()
     if text and not target:
         n = con.execute("SELECT COALESCE(MAX(id),0)+1 FROM sources").fetchone()[0]
@@ -74,7 +75,7 @@ def add(con, target: str | None = None, text: str | None = None, title: str | No
         media = str(dest)
     sid = con.execute("INSERT INTO sources(kind, title, origin, series, status, added, media, options, to_reader) VALUES(?,?,?,?,?,?,?,?,?)",
                       (kind, title, target if is_url(target) else config.rel(target), series, "queued", db.now(),
-                       config.rel(media) if media else None, json.dumps(dict(pages=1) if pages else {}), int(bool(reader or pages)))).lastrowid
+                       config.rel(media) if media else None, json.dumps((dict(pages=1) if pages else {}) | (dict(skip=skip.strip()) if skip.strip() else {})), int(bool(reader or pages)))).lastrowid
     db.set_tags(con, sid, tags)
     return sid
 
@@ -172,8 +173,10 @@ def sentences_for(src, set_stage=lambda s: None, dic=None, parser=None) -> tuple
     is_pdf = isinstance(path, Path) and path.suffix.lower() == ".pdf"
     if isinstance(path, Path) and path.suffix.lower() in BOOK_EXT and src["id"]:
         updates["book"] = config.rel(path)       # a reader device opens this file as it is
-    units, info = pdf_text(path) if is_pdf else [], {}      # a PDF: by its layout, with PDFium
-    if is_pdf and src["id"] and units and json.loads(dict(src).get("options") or "{}").get("pages"):
+    opts = json.loads(dict(src).get("options") or "{}") if is_pdf else {}
+    # a PDF: by its layout, with PDFium
+    units, info = pdf_text(path, page_set(opts.get("skip", "")), bool(opts.get("pages"))) if is_pdf else [], {}
+    if is_pdf and src["id"] and units and opts.get("pages"):
         from . import pagebook  # noqa: PLC0415
         set_stage("making the page book for the reader")
         out = data / "books" / f"{src['id']}" / (" ".join(re.sub(r'[\\/:*?"<>|]+', " ", src["title"] or path.stem).split())[:60] + ".matcha")
@@ -181,7 +184,7 @@ def sentences_for(src, set_stage=lambda s: None, dic=None, parser=None) -> tuple
             fit = pagebook.screen(db.setting(con, "reader_screen"))
         made = pagebook.make(path, out, src["title"] or path.stem, fit=fit)
         updates["book"] = config.rel(out)
-        updates["options"] = json.dumps(dict(pages=1, page_count=made["pages"]))
+        updates["options"] = json.dumps(opts | dict(page_count=made["pages"]))
     if not units:
         try:
             units, info = ankiminer.units(path, work)
@@ -304,7 +307,20 @@ def _pdf_vertical(lines: list[dict]) -> list[dict]:
                  full=len(g) > 1 and g[-1]["foot"] <= min(ln["foot"] for ln in lines) + 1.5 * em) for g in groups]
 
 
-def pdf_text(path: Path) -> list[dict]:
+# A page of a picture book that is about the book, not of it: how to read the series, the colophon,
+# the licence. Its Japanese is real, and far above the book's level.
+NOT_THE_STORY = re.compile(r"多読の読み方|How to do Tadoku|発行日|奥付|ISBN|creativecommons\.org|クリエイティブ・コモンズ|All rights reserved", re.I)
+
+
+def page_set(spec: str) -> set[int]:
+    """"2, 11-12" as the page numbers it names (from 1)."""
+    out = set()
+    for a, b in re.findall(r"(\d+)\s*(?:[-\u2013]\s*(\d+))?", spec or ""):
+        out.update(range(int(a), int(b or a) + 1) if int(b or a) - int(a) < 5000 else ())
+    return out
+
+
+def pdf_text(path: Path, skip: set[int] = frozenset(), story_only: bool = False) -> list[dict]:
     """A PDF's own text, read with PDFium (what a browser uses), as sentences with their page; []
     when there is no Japanese in it: a scan, or a file PDFium cannot open.
 
@@ -315,7 +331,10 @@ def pdf_text(path: Path) -> list[dict]:
 
     The layout is used three ways: paragraphs end where it shows them to (_pdf_paragraphs); a line
     that repeats page after page, the running head, is left out; and a paragraph left unfinished at
-    the foot of a page is joined to its other half on the next, past whatever stands between."""
+    the foot of a page is joined to its other half on the next, past whatever stands between.
+
+    skip: pages (from 1) whose text is left out. story_only: so are pages that are about the book
+    (NOT_THE_STORY), as a picture book has at its front and back."""
     try:
         import pypdfium2  # noqa: PLC0415
         doc = pypdfium2.PdfDocument(str(path))
@@ -325,6 +344,8 @@ def pdf_text(path: Path) -> list[dict]:
         return []
     if sum(len(JAPANESE.findall(ln["text"])) for lines in pages for ln in lines) < 20:
         return []
+    pages = [[] if n in skip or (story_only and NOT_THE_STORY.search(" ".join(ln["text"] for ln in lines))) else lines
+             for n, lines in enumerate(pages, 1)]
     bare = lambda s: re.sub(r"[\d\s]", "", s)   # noqa: E731 - a running head differs only by its page number
     seen: dict = {}
     for lines in pages:

@@ -263,7 +263,9 @@ A book whose pages are the point, such as the free graded readers of
 picture book: send its pages" when adding the PDF (`sumitsubo add book.pdf --pages`) and it does
 both things: its sentences are read for the score and the cards, furigana left out, and the reader
 gets the book as its pages, where a word can be looked up by holding a finger on it or with Word
-Lookup from the menu. The pages are made to fit the screen named under Reader, Study settings
+Lookup from the menu. Pages that are about the book rather than of it (how to read the series, the
+colophon, the licence) are shown on the reader but not read for the score. To leave out others,
+name them under "PDF pages to leave out" (`--skip-pages "2,11-12"`), which works for any PDF. The pages are made to fit the screen named under Reader, Study settings
 (the Xteink X3 unless you change it). It works for a PDF with text of its own, not for a scan.
 
 Tadoku's free books are under CC BY-NC-ND 4.0: read them, share them unchanged with credit to

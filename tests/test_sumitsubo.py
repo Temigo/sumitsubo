@@ -505,6 +505,12 @@ def test_picture_book(eng, tmp_path):
         ingest.delete_source(con, sid)
         db.set_setting(con, "reader_screen", "x3")
     assert pagebook.screen("nonsense") == (528, 792)
+    # pages that are about the book are not read for a picture book, nor the pages one names
+    two = tmp_path / "two.pdf"
+    two.write_bytes(_cid_pdf([(40, 700, 20, body[:10] + [635]), (40, 600, 20, body[10:20] + [635])]))
+    assert len(ingest.pdf_text(two)) == 2 and ingest.pdf_text(two, skip={1}) == []
+    assert ingest.page_set("2, 11-12") == {2, 11, 12} and ingest.page_set("") == set()
+    assert ingest.NOT_THE_STORY.search("《多読の読み方》") and ingest.NOT_THE_STORY.search("発行日：2024年") and not ingest.NOT_THE_STORY.search("ある日、キツネが")
 
 
 def test_web_pages(eng):

@@ -264,7 +264,7 @@ def add_page(request: Request, way: str = "link", note: str = ""):
 @app.post("/add")
 async def add(request: Request, target: str = Form(""), text: str = Form(""), title: str = Form(""), tags: str = Form(""),
               series: str = Form(""), upload: UploadFile | None = File(None), media: UploadFile | None = File(None),
-              action: str = Form("add"), reader: str = Form(""), pages: str = Form(""), kept_media: str = Form("")):
+              action: str = Form("add"), reader: str = Form(""), pages: str = Form(""), skip: str = Form(""), kept_media: str = Form("")):
     up_path, media_path = _save_upload(upload, "media"), _save_upload(media, "media")
     media_path = str(media_path) if media_path else None
     if not media_path and kept_media and Path(kept_media).resolve().is_relative_to(config.data_dir().resolve()):
@@ -287,7 +287,7 @@ async def add(request: Request, target: str = Form(""), text: str = Form(""), ti
         return back(request)
     with db.session() as con:
         sid = ingest.add(con, target or None, text=text if not target else None, title=title.strip() or None,
-                         tags=tags, series=series.strip(), media=media_path, reader=bool(reader), pages=bool(pages))
+                         tags=tags, series=series.strip(), media=media_path, reader=bool(reader), pages=bool(pages), skip=skip)
     _jobs.put(sid)
     return RedirectResponse("/", status_code=303)
 
