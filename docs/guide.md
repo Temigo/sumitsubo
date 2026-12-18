@@ -406,7 +406,9 @@ with a GPU for speech recognition, say), keep one copy there and reach it throug
 **Eject the card before taking it out.** A sync ends with "All of it has reached the card": wait for
 that line, then eject or unmount. A card pulled early, an exFAT one especially, keeps the files'
 names with nothing in them: the reader then says there is no word index, opens no book, and calls
-the deck old. Syncing again repairs it; `sumitsubo card-setup` again repairs the dictionary and fonts.
+the deck old. Syncing again repairs the deck, the word index and the books. For the dictionary and
+fonts (Word Lookup finds nothing, or shows nonsense), `sumitsubo card-setup CARD --repair` checks
+every file against the release and writes again the ones that differ.
 
 ## Profiles
 

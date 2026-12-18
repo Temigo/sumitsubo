@@ -1790,6 +1790,14 @@ def test_card_setup(eng, tmp_path):
         assert not (card / "README.txt").exists() and not (tmp_path / "outside.txt").exists() and len(asked) == 2
         device.card_setup(con, card, said.append, get=get)
         assert len(asked) == 2 and sum("Already on the card" in s for s in said) == 2
+        # a card taken out while it was written: a file of the right size and the wrong contents, and an empty one
+        (card / "dictionaries/jp/vocab.dat").write_bytes(b"?")
+        device.card_setup(con, card, said.append, get=get, repair=True)
+        assert (card / "dictionaries/jp/vocab.dat").read_bytes() == b"x" and len(asked) == 2
+        assert any("Every file of fonts on the card is sound" in s for s in said) and any("Copied 1 files" in s for s in said[-6:])
+        (card / "fonts/NotoSerifJP/a.cpfont").write_bytes(b"")
+        device.card_setup(con, card, said.append, get=get)                          # found without being asked
+        assert (card / "fonts/NotoSerifJP/a.cpfont").read_bytes() == b"x" and any("empty files" in s for s in said)
     for f in (config.data_dir() / "downloads").glob("japanese-*.zip"):
         f.unlink()
 

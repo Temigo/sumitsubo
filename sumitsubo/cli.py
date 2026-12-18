@@ -50,6 +50,7 @@ def main(argv=None):
     s.add_argument("card", help="the folder of the card in a reader (or the folder the simulator uses)")
     s.add_argument("--force", action="store_true", help="also when the card was last written by another profile")
     s.add_argument("--from", dest="source", metavar="FOLDER", help="copy the dictionary and fonts from another card (or the simulator's folder) instead of downloading them")
+    s.add_argument("--repair", action="store_true", help="check every dictionary and font file on the card against the release, and write again those that differ (after a card was taken out too soon)")
     s.add_argument("--no-fonts", action="store_true", help="leave out the Japanese fonts (95 MB); the built-in font is plainer and lacks rare kanji")
     sub.add_parser("paper", help="fetch NDLOCR-Lite, the reader for photographed pages, by itself (setup does this too)")
     s = sub.add_parser("add", help="add and process a source: a link, a file, or text")
@@ -233,7 +234,7 @@ def main(argv=None):
         from . import device  # noqa: PLC0415
         try:
             with db.session() as con:
-                device.card_setup(con, Path(a.card), print, fonts=not a.no_fonts, force=a.force, source=Path(a.source) if a.source else None)
+                device.card_setup(con, Path(a.card), print, fonts=not a.no_fonts, force=a.force, source=Path(a.source) if a.source else None, repair=a.repair)
         except device.OtherProfile as e:
             raise SystemExit(str(e).replace("sync ...", "card-setup ...")) from None
         except (FileNotFoundError, ValueError) as e:

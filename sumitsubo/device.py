@@ -956,10 +956,22 @@ def _whole(folder: Path) -> bool:
     return bool(files) and all(f.stat().st_size for f in files)
 
 
-def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: bool = False, source: Path | None = None) -> Path:
+def _crc(path: Path) -> int:
+    import zlib  # noqa: PLC0415
+    crc = 0
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            crc = zlib.crc32(chunk, crc)
+    return crc & 0xFFFFFFFF
+
+
+def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: bool = False, source: Path | None = None,
+               repair: bool = False) -> Path:
     """Put on a card what a Sumitsubo Reader needs once: Matcha's Japanese dictionary and fonts (from
     Matcha's own release files), and the deck. What is there already is left alone. With `source`,
-    another card or a copy of one, the dictionary and fonts are copied from there instead of downloaded."""
+    another card or a copy of one, the dictionary and fonts are copied from there instead of downloaded.
+    repair: every file of the dictionary and fonts is compared with the release's, contents and all,
+    and written again where it differs: for a card that was taken out while it was being written."""
     import shutil  # noqa: PLC0415
     import urllib.request  # noqa: PLC0415
     import zipfile  # noqa: PLC0415
@@ -985,10 +997,10 @@ def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: 
         if there and not _whole(card / folder):
             say(f"{folder} on the card has empty files (a card taken out too soon): writing it again.")
             there = False
-        if there:
+        if there and not repair:
             say(f"Already on the card: {what.split(',')[0].split(' (')[0]}.")
             continue
-        if source is not None and ((source / proof).exists() if proof else (source / folder).is_dir() and any((source / folder).iterdir())):
+        if source is not None and not repair and ((source / proof).exists() if proof else (source / folder).is_dir() and any((source / folder).iterdir())):
             shutil.copytree(source / folder, card / folder, dirs_exist_ok=True)
             say(f"Copied {folder} from {source}.")
             continue
@@ -1004,12 +1016,14 @@ def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: 
                 target = (card / info.filename).resolve()
                 if info.is_dir() or not info.filename.startswith(folder + "/") or card.resolve() not in target.parents:
                     continue                    # only that folder, and nothing that would land outside the card
+                if repair and target.is_file() and target.stat().st_size == info.file_size and _crc(target) == info.CRC:
+                    continue                    # this one is as it should be
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as src, open(target, "wb") as out:
                     while chunk := src.read(1 << 20):
                         out.write(chunk)
                 n += 1
-        say(f"Copied {n} files to {card / folder}.")
+        say(f"Every file of {folder} on the card is sound." if repair and not n else f"Copied {n} files to {card / folder}.")
     out = write(con, card)
     say(f"Wrote the deck to {out}.")
     settle(card, say)
