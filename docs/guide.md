@@ -311,8 +311,10 @@ since. Its log stays the record of everything, and a new card for the same reade
 your progress on it.
 
 **Words looked up on the reader.** The reader has a Dictionary of its own, for words met on
-paper: you type the reading in kana and save the word to a word list. For that the sync writes a
-word index to the card once (about 8 MB; over Wi-Fi the first time takes a few minutes). Each
+paper: you type the reading in kana, or pick the parts you recognise in a kanji, and save the word
+to a word list. For that the sync writes a word index to the card once (about 15 MB; over Wi-Fi
+the first time takes a few minutes). The kanji parts come with `sumitsubo setup`; if you set up
+before 0.12.0, run it once more (only the two small files are fetched), then sync. Each
 word list arrives as a source of its own, named after the list, and its words get cards ahead of
 other new cards. Make a list beforehand under Add a source ("A word list for the reader"), with
 `sumitsubo new-list NAME`, or on the reader itself.

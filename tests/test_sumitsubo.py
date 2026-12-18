@@ -1928,6 +1928,42 @@ def test_reader_dictionary(eng, tmp_path):
     assert keys == sorted(keys)                                                               # the device searches it by halving
     assert "けんしゅつき\t検出器" in lines and not any(l == "けんしゅつき\tけんしゅつき" for l in lines)   # the kana spelling of a kanji word is left out
     assert any(l.split("\t")[0] == l.split("\t")[1] for l in lines[:-1])                      # words written in kana are in
+    # words by kanji: the kanji alone first when it is a word, then the commonest words written with it
+    klines = (card / device.LOOKUP / "kanji.tsv").read_text(encoding="utf-8").split("\n")[:-1]
+    assert all(l.count("\t") == 2 and len(l.split("\t")[0]) == 1 and l.split("\t")[0] in l.split("\t")[1] for l in klines)
+    assert [l.split("\t")[0].encode() for l in klines] == sorted(l.split("\t")[0].encode() for l in klines)
+    assert "検\t検出器\tけんしゅつき" in klines
+    assert not (card / device.LOOKUP / "parts.bin").exists()                                   # no component files yet
+    # kanji by parts, once the two component files are there
+    import struct, zipfile
+    from sumitsubo import config, dictdata
+    dl = config.shared_dir() / "downloads"
+    made = []
+    try:
+        for name, body in (("kradfile-9.9.9.json.zip", {"version": "9.9.9", "kanji": {"検": ["木", "人", "一"], "出": ["山", "｜"], "器": ["口", "大"], "𠀋": ["一"], "林": ["木"]}}),
+                           ("radkfile-9.9.9.json.zip", {"version": "9.9.9", "radicals": {x: {"strokeCount": n, "kanji": []} for x, n in (("一", 1), ("｜", 1), ("人", 2), ("口", 3), ("大", 3), ("山", 3), ("木", 4), ("化", 2))}})):
+            with zipfile.ZipFile(dl / name, "w") as z:
+                z.writestr(name[:-4], json.dumps(body))
+            made.append(dl / name)
+        comp = dictdata.components()
+        assert set(comp["kanji"]) == {"検", "出", "器", "林"} and comp["strokes"]["木"] == 4        # 𠀋 is outside JIS X 0208
+        assert device.write_lookup(card) and not device.write_lookup(card)                      # the stamp names the parts' version
+        raw = (card / device.LOOKUP / "parts.bin").read_bytes()
+        magic, nparts, nkanji, px, _ = struct.unpack_from("<4sHHHH", raw)
+        assert (magic, nparts, nkanji, px) == (b"SPT1", 8, 4, device.PART_PX)
+        table = [chr(c) for c in struct.unpack_from(f"<{nkanji}I", raw, 12)]
+        assert sorted(table) == sorted("検出器林")
+        recs = [struct.unpack_from("<IBBHI", raw, 12 + 4 * nkanji + 12 * i) for i in range(nparts)]
+        assert [r[1] for r in recs] == sorted(r[1] for r in recs)                              # by strokes
+        assert chr(recs[-1][0]) == "木" and recs[-1][3] == 2                                    # 検 and 林
+        shown = {chr(r[0]) for r in recs}
+        assert ("⺅" in shown) != ("化" in shown)                                                # the shape 化 stands for, when the font has it
+        lists = 12 + 4 * nkanji + 12 * nparts + nparts * px * px // 8                           # after the pictures
+        wood = struct.unpack_from("<2H", raw, lists + recs[-1][4])
+        assert sorted(table[i] for i in wood) == ["林", "検"] and list(wood) == sorted(wood)
+    finally:
+        for f in made:
+            f.unlink()
     with db.session() as con:
         assert device.lookup_lists(con) == [device.DEFAULT_LIST]
         sid = device.new_list(con, "  電磁気学の本  ")

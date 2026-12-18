@@ -100,6 +100,8 @@ Sumitsubo is licensed GPL-3.0-or-later, because it imports and ships with
 `fb8853b`. Dictionary data: JMdict and KANJIDIC2 (Electronic Dictionary Research and Development
 Group, CC BY-SA 4.0), via jmdict-simplified; JLPT word lists by Jonathan Waller via yomitan-jlpt-vocab; JLPT kanji levels from his lists too
 (tanos.co.uk), taken from the `kanji-lists` package (MIT) into `sumitsubo/data/jlpt_kanji.json`. No list of this kind is official: the JLPT has published none since 2010.
+Kanji parts: KRADFILE and RADKFILE, © the [Electronic Dictionary Research and Development Group](https://www.edrdg.org/), used under
+its [licence](https://www.edrdg.org/edrdg/licence.html) (CC BY-SA 4.0), via jmdict-simplified; the reader shows each part as a small picture drawn from them.
 Word frequency data from [Jiten](https://jiten.moe) (CC BY-SA 4.0), downloaded once and kept as a local file.
 Memory model: FSRS through [py-fsrs](https://github.com/open-spaced-repetition/py-fsrs) (MIT).
 Look-alike kanji: the similar-kanji list by siikamiika (MIT), see `sumitsubo/data/README.md`.

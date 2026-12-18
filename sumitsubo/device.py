@@ -316,48 +316,142 @@ def new_list(con, name: str) -> int:
                        (name, "saved:" + name, db.now())).lastrowid
 
 
-def write_lookup(card: Path, say=lambda s: None, force: bool = False) -> bool:
-    """What the reader's Dictionary searches when a word is typed in kana: every reading in the
-    dictionary with the written forms it can have, a line each ("reading<TAB>form"), sorted by
-    reading so the device can find a prefix without holding anything in memory. Within a reading,
-    common words first. Written once per dictionary version; returns whether it wrote."""
+PART_PX = 32          # a part's picture on the reader, square
+WORDS_PER_KANJI = 80  # the commonest words listed for a kanji found by its parts
+
+
+def _part_pictures(parts: list[str], font: tuple[str, int] | None) -> list[bytes | None]:
+    """Each part drawn PART_PX square, one bit a pixel (set = ink), or None where the font has no
+    shape for it. Pictures, because a reader's font may lack the rarer shapes (⺅, ⻌, 𠆢)."""
+    if not font:
+        return [None] * len(parts)
+    from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
+    face = ImageFont.truetype(font[0], PART_PX - 4, index=font[1])
+    missing = bytes(face.getmask("\U000F0000"))             # what the font draws for a character it lacks
+    out = []
+    for ch in parts:
+        mask = face.getmask(ch)
+        if not mask.getbbox() or bytes(mask) == missing:
+            out.append(None)
+            continue
+        im = Image.new("L", (PART_PX, PART_PX), 0)
+        box = ImageDraw.Draw(im).textbbox((0, 0), ch, font=face)
+        ImageDraw.Draw(im).text(((PART_PX - box[0] - box[2]) / 2, (PART_PX - box[1] - box[3]) / 2), ch, font=face, fill=255)
+        out.append(im.point(lambda v: 255 if v > 110 else 0).convert("1").tobytes())
+    return out
+
+
+def _write_parts(folder: Path, comp: dict, order: list[str], font) -> int:
+    """parts.bin: what the reader needs to find a kanji by its parts.
+
+    "SPT1", then uint16 parts, uint16 kanji, uint16 picture size, uint16 spare. Then:
+      the kanji, a uint32 code point each, the commonest first: a kanji is named by its place here;
+      the parts, by stroke count, 12 bytes each: uint32 code point of the shape shown, uint8 strokes,
+        uint8 flags (1 = it has a picture), uint16 how many kanji have it, uint32 where its list starts
+          (counted from the start of the lists);
+      a picture per part (picture size squared / 8 bytes, a bit a pixel, set = ink);
+      the lists: for each part the kanji that have it, as uint16 places, ascending."""
+    import struct  # noqa: PLC0415
+    from . import dictdata  # noqa: PLC0415
+    place = {k: i for i, k in enumerate(order)}
+    parts = sorted(comp["strokes"], key=lambda x: (comp["strokes"][x], ord(x)))
+    having: dict = {x: [] for x in parts}
+    for k, made in comp["kanji"].items():
+        for x in set(made):
+            having[x].append(place[k])
+    shapes = [dictdata.PART_SHAPES.get(x, x) for x in parts]
+    pictures = _part_pictures(shapes, font)
+    for i, pic in enumerate(pictures):                      # the font lacks the shape: the kanji RADKFILE names it by
+        if pic is None and shapes[i] != parts[i]:
+            shapes[i] = parts[i]
+            pictures[i] = _part_pictures([parts[i]], font)[0]
+    head = b"SPT1" + struct.pack("<HHHH", len(parts), len(order), PART_PX, 0)
+    table, lists, at = bytearray(), bytearray(), 0
+    for i, x in enumerate(parts):
+        mine = sorted(having[x])
+        table += struct.pack("<IBBHI", ord(shapes[i]), comp["strokes"][x], 1 if pictures[i] else 0, len(mine), at)
+        lists += struct.pack(f"<{len(mine)}H", *mine)
+        at += 2 * len(mine)
+    blank = bytes(PART_PX * PART_PX // 8)
+    (folder / "parts.bin").write_bytes(head + struct.pack(f"<{len(order)}I", *(ord(k) for k in order)) + bytes(table)
+                                       + b"".join(pic or blank for pic in pictures) + bytes(lists))
+    return len(parts)
+
+
+def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) -> bool:
+    """What the reader's Dictionary searches, beside the deck in /sumitsubo/lookup. Written once per
+    dictionary version; returns whether it wrote.
+
+    readings.tsv  to find a word by the kana typed: every reading in the dictionary with the written
+                  forms it can have, a line each ("reading<TAB>form"), sorted by reading so the device
+                  finds a prefix without holding anything in memory; common words first in a reading
+    kanji.tsv     to go from a kanji to words: per kanji the commonest words written with it
+                  ("kanji<TAB>form<TAB>reading"), sorted by kanji
+    parts.bin     to find a kanji by the parts one recognises (see _write_parts); only when the
+                  component files are there (sumitsubo setup fetches them)"""
     from . import dictdata  # noqa: PLC0415
     import sqlite3  # noqa: PLC0415
     folder = card / LOOKUP
     if not dictdata.db_path().exists():               # no dictionary built yet (sumitsubo setup): nothing to index
         return False
-    con = sqlite3.connect(dictdata.db_path())
+    comp = dictdata.components()
+    dcon = sqlite3.connect(dictdata.db_path())
     try:
         def rows_of(sql):                           # a dictionary built by an older version lacks some tables
             try:
-                return con.execute(sql).fetchall()
+                return dcon.execute(sql).fetchall()
             except sqlite3.OperationalError:
                 return []
         version = (rows_of("SELECT value FROM meta WHERE key='version'") or [[f"built {int(dictdata.db_path().stat().st_mtime)}"]])[0][0]
+        stamp = f"2 {version} parts {comp['version'] if comp else 'none'}"
         mark = folder / "version"
-        if not force and (folder / "readings.tsv").exists() and mark.exists() and mark.read_text(encoding="utf-8").strip() == f"1 {version}":
+        if not force and (folder / "readings.tsv").exists() and mark.exists() and mark.read_text(encoding="utf-8").strip() == stamp:
             return False
         rank = dict(rows_of("SELECT term, rank FROM freq"))
-        common = {r[0] for r in con.execute("SELECT form FROM forms WHERE common=1")}
-        rows = set()
-        for term, reading in con.execute("SELECT term, reading FROM readings"):
+        common = {r[0] for r in dcon.execute("SELECT form FROM forms WHERE common=1")}
+        rows, written_as = set(), set()
+        for term, reading in dcon.execute("SELECT term, reading FROM readings"):
             rows.add((dictdata.hira(reading), term))
+            written_as.add((term, dictdata.hira(reading)))
         # a word written in kana: when it has no other form, or is usually written so
-        written = {(seq, d) for seq, d in con.execute("SELECT seq, dict FROM forms WHERE is_kana=0")}
-        usually = {(seq, d) for seq, d in con.execute("SELECT seq, dict FROM entries WHERE uk=1")}
-        for form, seq, d in con.execute("SELECT form, seq, dict FROM forms WHERE is_kana=1"):
+        written = {(seq, d) for seq, d in dcon.execute("SELECT seq, dict FROM forms WHERE is_kana=0")}
+        usually = {(seq, d) for seq, d in dcon.execute("SELECT seq, dict FROM entries WHERE uk=1")}
+        for form, seq, d in dcon.execute("SELECT form, seq, dict FROM forms WHERE is_kana=1"):
             if (seq, d) not in written or (seq, d) in usually:
                 rows.add((dictdata.hira(form), form))
+        kanji_freq = {lit: (freq if freq else 10**6, grade if grade else 99) for lit, freq, grade in rows_of("SELECT literal, freq, grade FROM kanji")}
     finally:
-        con.close()
-    usable = [(r, f) for r, f in rows if r and f and "\t" not in r + f and "\n" not in r + f and len(r) <= 40 and len(f) <= 40]
-    usable.sort(key=lambda x: (x[0].encode("utf-8"), x[1] not in common, rank.get(x[1], 10**9), x[1]))
+        dcon.close()
+    ok = lambda s: bool(s) and "\t" not in s and "\n" not in s and len(s) <= 40   # noqa: E731
+    order_of = lambda form: (form not in common, rank.get(form, 10**9), form)       # noqa: E731
+    usable = [(r, f) for r, f in rows if ok(r) and ok(f)]
+    usable.sort(key=lambda x: (x[0].encode("utf-8"), *order_of(x[1])))
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / "readings.tsv", "w", encoding="utf-8", newline="\n") as f:
         for r, form in usable:
             f.write(f"{r}\t{form}\n")
-    (folder / "version").write_text(f"1 {version}\n", encoding="utf-8")
-    say(f"Wrote the Dictionary's word index ({len(usable):,} readings, {(folder / 'readings.tsv').stat().st_size // 1024 // 1024} MB).")
+    # per kanji, the commonest words written with it; the kanji alone, when it is a word, first
+    by_kanji: dict = {}
+    for form, reading in sorted((x for x in written_as if ok(x[0]) and ok(x[1])), key=lambda x: (len(x[0]) > 1, *order_of(x[0]), x[1])):
+        for ch in dict.fromkeys(form):
+            if "\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf":
+                mine = by_kanji.setdefault(ch, [])
+                if len(mine) < WORDS_PER_KANJI:
+                    mine.append((form, reading))
+    with open(folder / "kanji.tsv", "w", encoding="utf-8", newline="\n") as f:
+        for ch in sorted(by_kanji, key=lambda c: c.encode("utf-8")):
+            for form, reading in by_kanji[ch]:
+                f.write(f"{ch}\t{form}\t{reading}\n")
+    parts = 0
+    if comp:
+        order = sorted(comp["kanji"], key=lambda k: (*kanji_freq.get(k, (10**6, 99)), ord(k)))
+        parts = _write_parts(folder, comp, order, big_font(con) if con is not None else None)
+    elif (folder / "parts.bin").exists():
+        (folder / "parts.bin").unlink()
+    mark.write_text(stamp + "\n", encoding="utf-8")
+    size = sum((folder / n).stat().st_size for n in ("readings.tsv", "kanji.tsv")) // 1024 // 1024
+    say(f"Wrote the Dictionary's word index ({len(usable):,} readings, {size} MB)"
+        + (f" and {parts} kanji parts." if parts else ". Kanji parts are missing: run sumitsubo setup to fetch them."))
     return True
 
 
@@ -845,7 +939,7 @@ def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: 
     card = Path(card).expanduser()
     card.mkdir(parents=True, exist_ok=True)
     check_owner(con, _deck_ini(card), force)
-    write_lookup(card, say)
+    write_lookup(card, say, con=con)
     if source is not None:
         source = Path(source).expanduser()
         if not source.is_dir():
@@ -981,7 +1075,7 @@ def sync_folder(con, card: Path, say=lambda s: None, engine=None, force: bool = 
     write the deck and copy the books that are not there yet."""
     import shutil  # noqa: PLC0415
     check_owner(con, _deck_ini(card), force)
-    write_lookup(card, say)
+    write_lookup(card, say, con=con)
     log = card / LOG
     stats = read_log(con, keep_log(log.read_text(encoding="utf-8", errors="replace"))) if log.exists() else None
     words = card / SAVED
@@ -1061,13 +1155,14 @@ def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None,
     except urllib.error.HTTPError:
         theirs = ""
     with tempfile.TemporaryDirectory() as tmp:
-        write_lookup(Path(tmp))
+        write_lookup(Path(tmp), con=con)
         mine = Path(tmp) / LOOKUP
         if (mine / "version").exists() and (mine / "version").read_text(encoding="utf-8").strip() != theirs:
             mkdir("/sumitsubo", "lookup")
             say("Sending the Dictionary's word index. This takes a few minutes the first time.")
-            upload(mine / "readings.tsv", "/" + LOOKUP)
-            upload(mine / "version", "/" + LOOKUP)
+            for name in ("readings.tsv", "kanji.tsv", "parts.bin", "version"):      # the version last: it says the rest arrived
+                if (mine / name).exists():
+                    upload(mine / name, "/" + LOOKUP)
     todo = books(con)
     if todo:
         mkdir("/", BOOKS)

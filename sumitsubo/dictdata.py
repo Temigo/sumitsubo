@@ -14,6 +14,7 @@ import csv
 import io
 import json
 import re
+import shutil
 import sqlite3
 import urllib.request
 import zipfile
@@ -87,6 +88,62 @@ def _find_release(dl: Path, pattern: str, given: str | None) -> Path:
         if re.fullmatch(pattern, a["name"]):
             return _fetch(a["browser_download_url"], dl / a["name"])
     raise RuntimeError(f"No file matching {pattern} in the latest jmdict-simplified release")
+
+
+# The parts kanji are made of: KRADFILE and RADKFILE (EDRDG, CC BY-SA 4.0), from the same release
+# as JMdict. Used for the reader's Dictionary, to find a kanji by the parts one recognises.
+KRAD, RADK = r"kradfile-\d.*\.json\.(zip|tgz)", r"radkfile-\d.*\.json\.(zip|tgz)"
+# RADKFILE names some parts by a kanji that contains them, for want of a character of their own.
+# What is drawn instead, where the font has it.
+PART_SHAPES = {"化": "⺅", "个": "𠆢", "并": "丷", "刈": "⺉", "乞": "𠂉", "込": "⻌", "尚": "⺌", "忙": "⺖", "扎": "⺘", "汁": "⺡",
+               "犯": "⺨", "艾": "⺾", "邦": "⻏", "阡": "⻖", "老": "⺹", "杰": "⺣", "礼": "⺭", "疔": "疒", "禹": "禸", "初": "⻂",
+               "買": "⺲", "滴": "啇"}
+
+
+def _json_in(path: Path):
+    """The one JSON file inside a .zip or a .tgz."""
+    if path.name.endswith(".tgz"):
+        import tarfile  # noqa: PLC0415
+        with tarfile.open(path) as t:
+            member = next(m for m in t.getmembers() if m.isfile() and m.name.endswith(".json"))
+            return json.load(t.extractfile(member))
+    with zipfile.ZipFile(path) as z:
+        return json.loads(z.read(next(n for n in z.namelist() if n.endswith(".json"))))
+
+
+def components(fetch: bool = False, kradfile: str | None = None, radkfile: str | None = None) -> dict | None:
+    """Kanji and their parts: {"kanji": {kanji: [parts]}, "strokes": {part: strokes}, "version"}, or
+    None when the two files are not there (and `fetch` is off, or they could not be had).
+
+    Only the kanji of JIS X 0208 are kept: those are KRADFILE's own 6,355, which the EDRDG licence
+    names. The release's file also holds the rarer kanji of KRADFILE2, a separate work."""
+    dl = config.shared_dir() / "downloads"
+    found = []
+    for pattern, given in ((KRAD, kradfile), (RADK, radkfile)):
+        if given:
+            dest = dl / Path(given).name
+            if Path(given).resolve() != dest.resolve():
+                shutil.copyfile(given, dest)
+        local = sorted(q for q in dl.iterdir() if re.fullmatch(pattern, q.name))
+        if not local and fetch:
+            try:
+                local = [_find_release(dl, pattern.replace("(zip|tgz)", "zip"), None)]
+            except Exception:  # noqa: BLE001 - optional: the Dictionary works without it
+                local = []
+        if not local:
+            return None
+        found.append(local[-1])
+    krad, radk = _json_in(found[0]), _json_in(found[1])
+
+    def common(ch):
+        try:
+            ch.encode("iso2022_jp")
+            return True
+        except UnicodeEncodeError:
+            return False
+    strokes = {part: int(v["strokeCount"]) for part, v in radk["radicals"].items()}
+    kanji = {k: [x for x in parts if x in strokes] for k, parts in krad["kanji"].items() if len(k) == 1 and common(k)}
+    return dict(kanji={k: v for k, v in kanji.items() if v}, strokes=strokes, version=str(krad.get("version", "?")))
 
 
 def _load_json(path: Path):

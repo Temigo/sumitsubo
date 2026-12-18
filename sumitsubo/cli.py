@@ -31,6 +31,8 @@ def main(argv=None):
     s.add_argument("name")
     s = sub.add_parser("setup", help="download dictionary data and build the dictionary")
     s.add_argument("--jmdict"), s.add_argument("--kanjidic"), s.add_argument("--jlpt-dir")
+    s.add_argument("--kradfile", help="kanji to parts (kradfile-*.json.zip from jmdict-simplified), instead of downloading")
+    s.add_argument("--radkfile", help="parts and their strokes (radkfile-*.json.zip), instead of downloading")
     s.add_argument("--from-jamdict", action="store_true", help="build from the jamdict-data package (development)")
     s.add_argument("--no-frequency", action="store_true", help="do not download the word frequency list")
     s.add_argument("--no-paper", action="store_true", help="do not fetch NDLOCR-Lite, the reader for photographed pages (about 160 MB)")
@@ -144,6 +146,9 @@ def main(argv=None):
     if a.cmd == "setup":
         dictdata.build(a.jmdict, a.kanjidic, a.jlpt_dir, a.from_jamdict)
         db.init()
+        comp = dictdata.components(fetch=True, kradfile=a.kradfile, radkfile=a.radkfile)
+        print(f"Kanji parts ready: {len(comp['kanji'])} kanji, {len(comp['strokes'])} parts." if comp
+              else "Kanji parts not loaded. They are optional (finding a kanji by its parts on the reader); run setup again later.")
         if not a.no_frequency and not frequency.current()["ranks"]:
             try:
                 f = frequency.install()
