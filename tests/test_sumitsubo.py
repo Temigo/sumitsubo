@@ -2024,6 +2024,9 @@ def test_reader_dictionary(eng, tmp_path):
     assert keys == sorted(keys)                                                               # the device searches it by halving
     assert "けんしゅつき\t検出器" in lines and not any(l == "けんしゅつき\tけんしゅつき" for l in lines)   # the kana spelling of a kanji word is left out
     assert any(l.split("\t")[0] == l.split("\t")[1] for l in lines[:-1])                      # words written in kana are in
+    # a card taken out too soon has the names and no contents: the index is written again
+    (card / device.LOOKUP / "kanji.tsv").write_bytes(b"")
+    assert device.write_lookup(card) and (card / device.LOOKUP / "kanji.tsv").stat().st_size and not device.write_lookup(card)
     # words by kanji: the kanji alone first when it is a word, then the commonest words written with it
     klines = (card / device.LOOKUP / "kanji.tsv").read_text(encoding="utf-8").split("\n")[:-1]
     assert all(l.count("\t") == 2 and len(l.split("\t")[0]) == 1 and l.split("\t")[0] in l.split("\t")[1] for l in klines)

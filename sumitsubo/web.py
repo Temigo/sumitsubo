@@ -316,7 +316,6 @@ def sync(where: str = Form("")):
                     if not card.is_dir():
                         raise RuntimeError(f"There is no folder {card}.")
                     device.sync_folder(con, card, say, engine)
-                    said.append(f"Wrote the deck to {card / 'sumitsubo'}.")
         except OSError as e:
             if not where.startswith("http"):
                 raise

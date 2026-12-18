@@ -403,6 +403,11 @@ with a GPU for speech recognition, say), keep one copy there and reach it throug
 - **The reader syncs with that machine:** over Wi-Fi from the Reader page, or with its card in
   that machine's card reader.
 
+**Eject the card before taking it out.** A sync ends with "All of it has reached the card": wait for
+that line, then eject or unmount. A card pulled early, an exFAT one especially, keeps the files'
+names with nothing in them: the reader then says there is no word index, opens no book, and calls
+the deck old. Syncing again repairs it; `sumitsubo card-setup` again repairs the dictionary and fonts.
+
 ## Profiles
 
 One installation can hold several libraries, each with its own sources, cards, progress, settings

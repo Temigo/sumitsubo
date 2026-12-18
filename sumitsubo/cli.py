@@ -222,7 +222,6 @@ def main(argv=None):
                     print("The device has the new deck. Leave File Transfer and open Study.")
                 else:
                     st, out = device.sync_folder(con, Path(a.where).expanduser(), print, _engine, force=a.force)
-                    print(f"Wrote the deck to {out}.")
         except device.OtherProfile as e:
             raise SystemExit(str(e)) from None
         except OSError as e:

@@ -407,8 +407,9 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
         version = (rows_of("SELECT value FROM meta WHERE key='version'") or [[f"built {int(dictdata.db_path().stat().st_mtime)}"]])[0][0]
         stamp = f"3 {version} parts {comp['version'] if comp else 'none'}"
         mark = folder / "version"
-        if not force and (folder / "readings.tsv").exists() and mark.exists() and mark.read_text(encoding="utf-8").strip() == stamp:
-            return False
+        whole = all((folder / n).exists() and (folder / n).stat().st_size for n in ("readings.tsv", "kanji.tsv", "kanjiinfo.tsv"))
+        if not force and whole and mark.exists() and mark.read_text(encoding="utf-8").strip() == stamp:
+            return False                    # an empty file is a card taken out before it was written: again, then
         rank = dict(rows_of("SELECT term, rank FROM freq"))
         common = {r[0] for r in dcon.execute("SELECT form FROM forms WHERE common=1")}
         rows, written_as = set(), set()
@@ -937,6 +938,24 @@ PACKS = (   # name, address, the folder it adds to the card, a file that shows i
 )
 
 
+def settle(card: Path, say=lambda s: None) -> None:
+    """Make sure what was written has reached the card. A computer keeps writes to a card in memory
+    for a while (half a minute, on an exFAT card under Linux); a card taken out before then has the
+    files' names and none of their contents."""
+    import os  # noqa: PLC0415
+    try:
+        os.sync()
+    except AttributeError:      # Windows writes removable drives through
+        return
+    say("All of it has reached the card. Eject it before you take it out.")
+
+
+def _whole(folder: Path) -> bool:
+    """A folder that is there with its files, none of them empty."""
+    files = [f for f in folder.rglob("*") if f.is_file()] if folder.is_dir() else []
+    return bool(files) and all(f.stat().st_size for f in files)
+
+
 def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: bool = False, source: Path | None = None) -> Path:
     """Put on a card what a Sumitsubo Reader needs once: Matcha's Japanese dictionary and fonts (from
     Matcha's own release files), and the deck. What is there already is left alone. With `source`,
@@ -963,6 +982,9 @@ def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: 
         if name == "fonts" and not fonts:
             continue
         there = (card / proof).exists() if proof else (card / folder).is_dir() and any((card / folder).iterdir())
+        if there and not _whole(card / folder):
+            say(f"{folder} on the card has empty files (a card taken out too soon): writing it again.")
+            there = False
         if there:
             say(f"Already on the card: {what.split(',')[0].split(' (')[0]}.")
             continue
@@ -990,6 +1012,7 @@ def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: 
         say(f"Copied {n} files to {card / folder}.")
     out = write(con, card)
     say(f"Wrote the deck to {out}.")
+    settle(card, say)
     return card
 
 
@@ -1097,6 +1120,8 @@ def sync_folder(con, card: Path, say=lambda s: None, engine=None, force: bool = 
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(b, dest)
             say(f"Copied {b.name} to the library ({b.stat().st_size // 1024} KB).")
+    say(f"Wrote the deck to {out}.")
+    settle(card, say)
     return stats, out
 
 
