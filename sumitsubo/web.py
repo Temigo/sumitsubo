@@ -244,9 +244,21 @@ def index(request: Request, q: str = "", tag: str = "", series: str = "", order:
                 busy=any(s["status"] in ("queued", "processing") for s in lib))
 
 
+@app.post("/lists")
+def lists_new(name: str = Form("")):
+    """An empty word list, for words looked up in the reader's Dictionary."""
+    from . import device  # noqa: PLC0415
+    with db.session() as con:
+        try:
+            sid = device.new_list(con, name)
+        except ValueError as e:
+            return RedirectResponse("/add?" + urllib.parse.urlencode(dict(note=str(e))), status_code=303)
+    return RedirectResponse(f"/source/{sid}", status_code=303)
+
+
 @app.get("/add", response_class=HTMLResponse)
-def add_page(request: Request, way: str = "link"):
-    return page(request, "add.html", score=None, again=None, way=way if way in ("link", "file", "text") else "link")
+def add_page(request: Request, way: str = "link", note: str = ""):
+    return page(request, "add.html", score=None, again=None, note=note, way=way if way in ("link", "file", "text") else "link")
 
 
 @app.post("/add")

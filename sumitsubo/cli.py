@@ -27,6 +27,8 @@ def main(argv=None):
     s = sub.add_parser("profile", help="several libraries side by side, each with its own sources, progress and reader")
     s.add_argument("action", nargs="?", choices=("list", "add"), default="list")
     s.add_argument("name", nargs="?", help="for add: up to 20 lower-case letters, digits and hyphens")
+    s = sub.add_parser("new-list", help="an empty word list, for words looked up in the reader's Dictionary (one per paper book, say)")
+    s.add_argument("name")
     s = sub.add_parser("setup", help="download dictionary data and build the dictionary")
     s.add_argument("--jmdict"), s.add_argument("--kanjidic"), s.add_argument("--jlpt-dir")
     s.add_argument("--from-jamdict", action="store_true", help="build from the jamdict-data package (development)")
@@ -130,6 +132,15 @@ def main(argv=None):
                 pr.terminate()
         return
 
+    if a.cmd == "new-list":
+        from . import device  # noqa: PLC0415
+        with db.session() as con:
+            try:
+                device.new_list(con, a.name)
+            except ValueError as e:
+                raise SystemExit(str(e)) from None
+        print(f"Created the list {a.name}. It is offered in the reader's Dictionary after the next sync.")
+        return
     if a.cmd == "setup":
         dictdata.build(a.jmdict, a.kanjidic, a.jlpt_dir, a.from_jamdict)
         db.init()

@@ -1855,59 +1855,99 @@ def test_sentence_quality(eng, tmp_path):
         analyze.rebuild_cards(con)
 
 
-def test_profiles(eng, tmp_path, monkeypatch, capsys):
+def test_profiles(eng, tmp_path, capsys):
     """Several libraries in one installation: each with its own data and reader, sharing the downloads."""
-    from sumitsubo import cli, device
-    root = config.shared_dir()
-    assert [p["name"] for p in config.profiles()][0] == "" and config.data_dir() == root and config.reader_host() == "sumitsubo"
-    with pytest.raises(ValueError):
-        config.add_profile("Not A Name!")
-    made = config.add_profile("guest")
-    assert made["path"] == root / "profiles" / "guest" and made["port"] == config.BASE_PORT + 1
-    with pytest.raises(ValueError):
-        config.add_profile("guest")
-    with db.session() as con:                         # the default profile writes a card
-        device.sync_folder(con, tmp_path)
-        mine = device.profile_id(con)
-        cards_before = con.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
-    ini = (tmp_path / "sumitsubo" / "deck" / "deck.ini").read_text()
-    assert f"profile_id={mine}" in ini and "profile=\n" in ini
-
-    monkeypatch.setenv("SUMITSUBO_PROFILE", "guest")
-    assert config.data_dir() == root / "profiles" / "guest" and config.shared_dir() == root and config.port() == made["port"]
-    assert config.reader_host() == "sumitsubo-guest" and not dictdata.db_path().exists()
-    assert (config.data_dir() / "media").is_dir() and not (config.data_dir() / "downloads").exists()
-    db.init()
-    with db.session() as con:
-        assert con.execute("SELECT COUNT(*) FROM cards").fetchone()[0] == 0 and cards_before > 0      # nothing of the other library
-        assert device.profile_id(con) != mine
-        with pytest.raises(device.OtherProfile) as e:                                                 # and not its reader
+    try:
+        from sumitsubo import cli, device
+        root = config.shared_dir()
+        assert [p["name"] for p in config.profiles()][0] == "" and config.data_dir() == root and config.reader_host() == "sumitsubo"
+        with pytest.raises(ValueError):
+            config.add_profile("Not A Name!")
+        made = config.add_profile("guest")
+        assert made["path"] == root / "profiles" / "guest" and made["port"] == config.BASE_PORT + 1
+        with pytest.raises(ValueError):
+            config.add_profile("guest")
+        with db.session() as con:                         # the default profile writes a card
             device.sync_folder(con, tmp_path)
-        assert "default" in str(e.value) and "--force" in str(e.value)
-        with pytest.raises(device.OtherProfile):
-            device.card_setup(con, tmp_path, fonts=False, get=lambda url, dest: dest.write_bytes(b""))
-        device.check_owner(con, None)                                                                 # a new card is anyone's
-        device.check_owner(con, "format=1\ncards=3\n")                                                # so is one from before profiles
-        device.sync_folder(con, tmp_path, force=True)                                                 # taken over on purpose
-        assert "profile=guest\n" in (tmp_path / "sumitsubo" / "deck" / "deck.ini").read_text()
-        device.sync_folder(con, tmp_path)
-    monkeypatch.delenv("SUMITSUBO_PROFILE")
-    with db.session() as con:
-        with pytest.raises(device.OtherProfile) as e:
-            device.sync_folder(con, tmp_path)
-        assert '"guest"' in str(e.value)
+            mine = device.profile_id(con)
+            cards_before = con.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
+        ini = (tmp_path / "sumitsubo" / "deck" / "deck.ini").read_text()
+        assert f"profile_id={mine}" in ini and "profile=\n" in ini
 
-    # the command line: a profile is named before the command; an unknown one is refused
-    monkeypatch.delenv("SUMITSUBO_PROFILE", raising=False)
-    cli.main(["profile", "list"])
-    out = capsys.readouterr().out
-    assert "default" in out and "guest" in out and str(made["port"]) in out
-    with pytest.raises(SystemExit) as e:
-        cli.main(["--profile", "nobody", "status"])
-    assert "profile add nobody" in str(e.value)
-    cli.main(["--profile", "guest", "profile", "list"])
-    assert "* guest" in capsys.readouterr().out
-    monkeypatch.delenv("SUMITSUBO_PROFILE", raising=False)      # cli.main set it
-    os.environ.pop("SUMITSUBO_PROFILE", None)
-    shutil.rmtree(root / "profiles")
-    assert [p["name"] for p in config.profiles()] == [""]
+        os.environ["SUMITSUBO_PROFILE"] = "guest"        # set and cleared by hand: the command line sets it too
+        assert config.data_dir() == root / "profiles" / "guest" and config.shared_dir() == root and config.port() == made["port"]
+        assert config.reader_host() == "sumitsubo-guest" and not dictdata.db_path().exists()
+        assert (config.data_dir() / "media").is_dir() and not (config.data_dir() / "downloads").exists()
+        db.init()
+        with db.session() as con:
+            assert con.execute("SELECT COUNT(*) FROM cards").fetchone()[0] == 0 and cards_before > 0      # nothing of the other library
+            assert device.profile_id(con) != mine
+            with pytest.raises(device.OtherProfile) as e:                                                 # and not its reader
+                device.sync_folder(con, tmp_path)
+            assert "default" in str(e.value) and "--force" in str(e.value)
+            with pytest.raises(device.OtherProfile):
+                device.card_setup(con, tmp_path, fonts=False, get=lambda url, dest: dest.write_bytes(b""))
+            device.check_owner(con, None)                                                                 # a new card is anyone's
+            device.check_owner(con, "format=1\ncards=3\n")                                                # so is one from before profiles
+            device.sync_folder(con, tmp_path, force=True)                                                 # taken over on purpose
+            assert "profile=guest\n" in (tmp_path / "sumitsubo" / "deck" / "deck.ini").read_text()
+            device.sync_folder(con, tmp_path)
+        os.environ.pop("SUMITSUBO_PROFILE")
+        with db.session() as con:
+            with pytest.raises(device.OtherProfile) as e:
+                device.sync_folder(con, tmp_path)
+            assert '"guest"' in str(e.value)
+
+        # the command line: a profile is named before the command; an unknown one is refused
+        cli.main(["profile", "list"])
+        out = capsys.readouterr().out
+        assert "default" in out and "guest" in out and str(made["port"]) in out
+        with pytest.raises(SystemExit) as e:
+            cli.main(["--profile", "nobody", "status"])
+        assert "profile add nobody" in str(e.value)
+        cli.main(["--profile", "guest", "profile", "list"])
+        assert "* guest" in capsys.readouterr().out
+        os.environ.pop("SUMITSUBO_PROFILE", None)                   # cli.main set it
+        shutil.rmtree(root / "profiles")
+        assert [p["name"] for p in config.profiles()] == [""]
+    finally:
+        os.environ.pop("SUMITSUBO_PROFILE", None)
+
+
+def test_reader_dictionary(eng, tmp_path):
+    """What the reader's Dictionary needs: the word index to search by kana, the lists to save to,
+    and a looked-up word, saved with itself as its sentence, getting a card."""
+    from sumitsubo import device
+    card = tmp_path / "card"
+    card.mkdir()
+    said = []
+    assert device.write_lookup(card, said.append) and not device.write_lookup(card)          # once per dictionary version
+    lines = (card / device.LOOKUP / "readings.tsv").read_text(encoding="utf-8").split("\n")
+    assert lines[-1] == "" and len(lines) > 50 and all(l.count("\t") == 1 for l in lines[:-1])
+    keys = [l.split("\t")[0].encode() for l in lines[:-1]]
+    assert keys == sorted(keys)                                                               # the device searches it by halving
+    assert "けんしゅつき\t検出器" in lines and not any(l == "けんしゅつき\tけんしゅつき" for l in lines)   # the kana spelling of a kanji word is left out
+    assert any(l.split("\t")[0] == l.split("\t")[1] for l in lines[:-1])                      # words written in kana are in
+    with db.session() as con:
+        assert device.lookup_lists(con) == [device.DEFAULT_LIST]
+        sid = device.new_list(con, "  電磁気学の本  ")
+        assert device.lookup_lists(con) == ["電磁気学の本"]
+        with pytest.raises(ValueError):
+            device.new_list(con, "電磁気学の本")
+        with pytest.raises(ValueError):
+            device.new_list(con, " ")
+        out = device.write(con, tmp_path / "deck")
+        assert (out / "deck" / "lists.tsv").read_text(encoding="utf-8") == "電磁気学の本\n"
+        con.commit()
+        # two lookups saved by the reader to that list: a word, and a single kanji
+        rows = "".join(f'{g},{w},{r},<b>{w}</b>,meaning,電磁気学の本,,2026-12-18,JMdict,\n' for g, w, r in (("g1", "較正", "こうせい"), ("g2", "勾", "こう")))
+        st = device.read_saved(con, rows, lambda: eng)
+        assert st["saved"] == 2 and st["books"] == 1
+    with db.session() as con:
+        src = con.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+        assert src["status"] == "done" and src["origin"] == "saved:電磁気学の本"
+        texts = {r[0] for r in con.execute("SELECT text FROM sentences WHERE source_id=?", (sid,))}
+        assert texts == {"較正", "勾"}                                                         # one character is a sentence here
+        ingest.delete_source(con, sid)
+        con.execute("DELETE FROM saved WHERE book='電磁気学の本'")
+        analyze.rebuild_cards(con)

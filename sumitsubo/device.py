@@ -16,6 +16,7 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
                   "head~word~reading~meaning~role~sentence")  10 meaning, senses separated by " | "
                   11 extra (W: register; C: the hint; K: one sentence)
 
+    lists.tsv     the word lists the reader's Dictionary can save a looked-up word to, one name a line
     index.bin     what the device needs to schedule, a fixed 40 bytes per card in the order of cards.tsv,
                   so that it never reads cards.tsv to find out what is due (see write_index)
     occ.bin       per card, in the same order: its occurrences, and a contrast card's member items
@@ -291,6 +292,73 @@ def write_big(con, root: Path, chars: set) -> int:
         body += rec
     out.write_bytes(b"SBG2" + struct.pack("<HHI", BIG_EM, ascent + descent, len(records)) + bytes(index) + bytes(body))
     return len(records)
+
+
+LOOKUP = "sumitsubo/lookup"                # beside the deck, written once: it only changes with the dictionary
+DEFAULT_LIST = "Looked up"
+
+
+def lookup_lists(con) -> list[str]:
+    """The word lists: sources made of words saved from the reader that are not a book's. A word
+    looked up in the reader's Dictionary is saved to one of them."""
+    names = [r["origin"][6:] for r in con.execute("SELECT origin FROM sources WHERE kind='saved' AND origin LIKE 'saved:_%' ORDER BY id")]
+    return names or [DEFAULT_LIST]
+
+
+def new_list(con, name: str) -> int:
+    """An empty word list, for the reader to save looked-up words to (one per paper book, say)."""
+    name = " ".join(_clean(name).split())[:60]
+    if not name:
+        raise ValueError("Give the list a name.")
+    if con.execute("SELECT 1 FROM sources WHERE kind='saved' AND origin=?", ("saved:" + name,)).fetchone():
+        raise ValueError(f"There is already a list named {name}.")
+    return con.execute("INSERT INTO sources(kind, title, origin, status, added, options, priority) VALUES('saved',?,?,'done',?,'{}',1)",
+                       (name, "saved:" + name, db.now())).lastrowid
+
+
+def write_lookup(card: Path, say=lambda s: None, force: bool = False) -> bool:
+    """What the reader's Dictionary searches when a word is typed in kana: every reading in the
+    dictionary with the written forms it can have, a line each ("reading<TAB>form"), sorted by
+    reading so the device can find a prefix without holding anything in memory. Within a reading,
+    common words first. Written once per dictionary version; returns whether it wrote."""
+    from . import dictdata  # noqa: PLC0415
+    import sqlite3  # noqa: PLC0415
+    folder = card / LOOKUP
+    if not dictdata.db_path().exists():               # no dictionary built yet (sumitsubo setup): nothing to index
+        return False
+    con = sqlite3.connect(dictdata.db_path())
+    try:
+        def rows_of(sql):                           # a dictionary built by an older version lacks some tables
+            try:
+                return con.execute(sql).fetchall()
+            except sqlite3.OperationalError:
+                return []
+        version = (rows_of("SELECT value FROM meta WHERE key='version'") or [[f"built {int(dictdata.db_path().stat().st_mtime)}"]])[0][0]
+        mark = folder / "version"
+        if not force and (folder / "readings.tsv").exists() and mark.exists() and mark.read_text(encoding="utf-8").strip() == f"1 {version}":
+            return False
+        rank = dict(rows_of("SELECT term, rank FROM freq"))
+        common = {r[0] for r in con.execute("SELECT form FROM forms WHERE common=1")}
+        rows = set()
+        for term, reading in con.execute("SELECT term, reading FROM readings"):
+            rows.add((dictdata.hira(reading), term))
+        # a word written in kana: when it has no other form, or is usually written so
+        written = {(seq, d) for seq, d in con.execute("SELECT seq, dict FROM forms WHERE is_kana=0")}
+        usually = {(seq, d) for seq, d in con.execute("SELECT seq, dict FROM entries WHERE uk=1")}
+        for form, seq, d in con.execute("SELECT form, seq, dict FROM forms WHERE is_kana=1"):
+            if (seq, d) not in written or (seq, d) in usually:
+                rows.add((dictdata.hira(form), form))
+    finally:
+        con.close()
+    usable = [(r, f) for r, f in rows if r and f and "\t" not in r + f and "\n" not in r + f and len(r) <= 40 and len(f) <= 40]
+    usable.sort(key=lambda x: (x[0].encode("utf-8"), x[1] not in common, rank.get(x[1], 10**9), x[1]))
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / "readings.tsv", "w", encoding="utf-8", newline="\n") as f:
+        for r, form in usable:
+            f.write(f"{r}\t{form}\n")
+    (folder / "version").write_text(f"1 {version}\n", encoding="utf-8")
+    say(f"Wrote the Dictionary's word index ({len(usable):,} readings, {(folder / 'readings.tsv').stat().st_size // 1024 // 1024} MB).")
+    return True
 
 
 def retention(con) -> float:
@@ -579,6 +647,7 @@ def write(con, dest: Path | None = None) -> Path:
             after += 1
             rec[10] = after
     write_index(root, index, states, state_lines)
+    (root / "lists.tsv").write_text("".join(n + "\n" for n in lookup_lists(con)), encoding="utf-8")
     write_reader_link(con, root)
     write_big(con, root, large)
     (root / "deck.ini").write_text("\n".join(f"{k}={v}" for k, v in dict(
@@ -776,6 +845,7 @@ def card_setup(con, card: Path, say=print, fonts: bool = True, get=None, force: 
     card = Path(card).expanduser()
     card.mkdir(parents=True, exist_ok=True)
     check_owner(con, _deck_ini(card), force)
+    write_lookup(card, say)
     if source is not None:
         source = Path(source).expanduser()
         if not source.is_dir():
@@ -911,6 +981,7 @@ def sync_folder(con, card: Path, say=lambda s: None, engine=None, force: bool = 
     write the deck and copy the books that are not there yet."""
     import shutil  # noqa: PLC0415
     check_owner(con, _deck_ini(card), force)
+    write_lookup(card, say)
     log = card / LOG
     stats = read_log(con, keep_log(log.read_text(encoding="utf-8", errors="replace"))) if log.exists() else None
     words = card / SAVED
@@ -985,6 +1056,18 @@ def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None,
         for f in sorted(root.iterdir()):
             upload(f, "/sumitsubo/deck")
             say(f"Sent {f.name} ({f.stat().st_size // 1024} KB).")
+    try:                                          # the Dictionary's word index: large, and sent only when it has changed
+        theirs = _http(base + "/download?path=" + urllib.parse.quote("/" + LOOKUP + "/version"), timeout=20).decode("utf-8", "replace").strip()
+    except urllib.error.HTTPError:
+        theirs = ""
+    with tempfile.TemporaryDirectory() as tmp:
+        write_lookup(Path(tmp))
+        mine = Path(tmp) / LOOKUP
+        if (mine / "version").exists() and (mine / "version").read_text(encoding="utf-8").strip() != theirs:
+            mkdir("/sumitsubo", "lookup")
+            say("Sending the Dictionary's word index. This takes a few minutes the first time.")
+            upload(mine / "readings.tsv", "/" + LOOKUP)
+            upload(mine / "version", "/" + LOOKUP)
     todo = books(con)
     if todo:
         mkdir("/", BOOKS)

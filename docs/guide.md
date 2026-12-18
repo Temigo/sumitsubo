@@ -310,6 +310,13 @@ card from each source at a time, so no source waits for another to be finished.
 since. Its log stays the record of everything, and a new card for the same reader starts with
 your progress on it.
 
+**Words looked up on the reader.** The reader has a Dictionary of its own, for words met on
+paper: you type the reading in kana and save the word to a word list. For that the sync writes a
+word index to the card once (about 8 MB; over Wi-Fi the first time takes a few minutes). Each
+word list arrives as a source of its own, named after the list, and its words get cards ahead of
+other new cards. Make a list beforehand under Add a source ("A word list for the reader"), with
+`sumitsubo new-list NAME`, or on the reader itself.
+
 On the device, sources can also be seen and studied **by tag and by series**. A series is set on
 a source's page; the Library lists series beside the tags.
 
@@ -421,6 +428,7 @@ sumitsubo add "https://www.youtube.com/watch?v=..." --tags "physics/detector, se
     sumitsubo export-anki physics.apkg --tag physics --deck Physics
     sumitsubo export-anki mixed.apkg --source 1 --source 3 --one-deck --kind word
     sumitsubo pack
+    sumitsubo new-list "電磁気学の本"                 # an empty word list for the reader's Dictionary
     sumitsubo profile                              # the profiles, and the port of each
     sumitsubo --profile anna status                # any command, in another profile
 

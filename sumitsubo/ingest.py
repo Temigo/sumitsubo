@@ -326,7 +326,8 @@ def process(source_id: int, dic, parser) -> None:
             s["text"] = tidy(s["text"])
             if raw and not s.get("ruby"):
                 s["text"] = quality.clean(s["text"])
-        sentences = [s for s in sentences if 1 < len(s["text"]) <= 400 and JAPANESE.search(s["text"])]
+        # a word looked up in the reader is saved with itself as its sentence: one character is enough there
+        sentences = [s for s in sentences if (1 < len(s["text"]) or not raw) and len(s["text"]) <= 400 and JAPANESE.search(s["text"])]
         if not sentences:
             raise RuntimeError("No Japanese text was found in this source.")
         stage("analysing", 0, len(sentences), step=2)
