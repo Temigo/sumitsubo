@@ -171,20 +171,142 @@ def sentences_for(src, set_stage=lambda s: None, dic=None, parser=None) -> tuple
     is_pdf = isinstance(path, Path) and path.suffix.lower() == ".pdf"
     if isinstance(path, Path) and path.suffix.lower() in BOOK_EXT and src["id"]:
         updates["book"] = config.rel(path)       # a reader device opens this file as it is
-    try:
-        units, info = ankiminer.units(path, work)
-    except ankiminer.AnkiMinerError as e:
-        if isinstance(path, Path) and path.suffix.lower() in {".txt", ".md"}:
-            return _split_plain(path.read_text(encoding="utf-8", errors="replace")), updates
-        if not (is_pdf and "text layer" in str(e)):
-            raise
-        units, info = [], {}                # a scan: Anki Miner reads only the text inside a PDF
-    if is_pdf and not any(JAPANESE.search(u["text"]) for u in units):
-        units, layout = ocr.read_pdf(path, work, set_stage)
-        updates["options"] = json.dumps(dict(ocr=layout))
+    units, info = pdf_text(path) if is_pdf else [], {}      # a PDF: by its layout, with PDFium
+    if not units:
+        try:
+            units, info = ankiminer.units(path, work)
+        except ankiminer.AnkiMinerError as e:
+            if isinstance(path, Path) and path.suffix.lower() in {".txt", ".md"}:
+                return _split_plain(path.read_text(encoding="utf-8", errors="replace")), updates
+            if not (is_pdf and "text layer" in str(e)):
+                raise
+            units, info = [], {}            # a scan: there is no text inside
+        if is_pdf and not any(JAPANESE.search(u["text"]) for u in units):
+            units, layout = ocr.read_pdf(path, work, set_stage)
+            updates["options"] = json.dumps(dict(ocr=layout))
     if info.get("title") and info["title"] != Path(str(path)).stem:
         updates["title"] = info["title"]
     return units, updates
+
+
+def _pdf_lines(textpage) -> list[dict]:
+    """A page's lines as PDFium finds them, each with where it sits: text, left, right, top, bottom."""
+    import pypdfium2.raw as raw  # noqa: PLC0415
+    lines, cur = [], None
+    for i in range(textpage.count_chars()):
+        ch = chr(raw.FPDFText_GetUnicode(textpage, i))
+        if ch in "\r\n":
+            cur = None
+            continue
+        if ch == "\ufffe":
+            continue
+        if cur is None:
+            cur = dict(text="", left=None, right=0.0, top=0.0, bottom=0.0)
+            lines.append(cur)
+        cur["text"] += ch
+        if ch.strip():
+            left, bottom, right, top = textpage.get_charbox(i, loose=True)
+            if cur["left"] is None:
+                cur.update(left=left, top=top, bottom=bottom, foot=bottom, n=0)
+            cur["right"], cur["foot"], cur["n"] = max(cur["right"], right), min(cur["foot"], bottom), cur["n"] + 1
+    return [ln for ln in lines if ln["left"] is not None]
+
+
+def _pdf_paragraphs(lines: list[dict]) -> list[dict]:
+    """One page's lines gathered into paragraphs, {text, lines, indented}: so that a heading, which
+    has no full stop, is not run into the sentence under it.
+
+    Where each line sits tells where a paragraph ends. Between a line and the next one below it:
+    when the next begins with an indent (a full-width space), when the two do not start at the same
+    place (a centred heading, or an indent made by position), when the gap between them is wider
+    than usual, or when the line stops short of where the next one runs to; and anywhere the type
+    changes size. A line that continues at the top of the next column is left joined."""
+    if not lines:
+        return []
+    long = [ln for ln in lines if ln["n"] >= 4]
+    if long and sum(ln["top"] - ln["foot"] > 2 * (ln["right"] - ln["left"]) for ln in long) * 2 > len(long):
+        return _pdf_vertical(lines)
+    heights = sorted(ln["top"] - ln["bottom"] for ln in lines)
+    em = heights[len(heights) // 2] or 1.0
+    steps = sorted(a["bottom"] - b["bottom"] for a, b in zip(lines, lines[1:]) if 0 < a["bottom"] - b["bottom"] < 4 * em)
+    pitch = steps[len(steps) // 2] if steps else 1.7 * em
+    groups = [[lines[0]]]
+    for a, b in zip(lines, lines[1:]):
+        below = b["bottom"] < a["bottom"] - 0.3 * em           # not the top of another column
+        resized = abs((a["top"] - a["bottom"]) - (b["top"] - b["bottom"])) > 0.08 * em
+        ends = b["text"].startswith("\u3000") or resized or (below and (
+            abs(a["left"] - b["left"]) > 0.8 * em
+            or a["bottom"] - b["bottom"] > 1.5 * pitch
+            or a["right"] < b["right"] - 1.5 * em))
+        if ends:
+            groups.append([])
+        groups[-1].append(b)
+    out = []
+    for g in groups:
+        text = ""
+        for ln in g:
+            s = ln["text"].strip()
+            text += (" " if text and s and text[-1].isascii() and text[-1].isalnum() and s[0].isascii() and s[0].isalnum() else "") + s
+        if text:
+            out.append(dict(text=text, lines=len(g), indented=g[0]["text"].startswith("\u3000")))
+    return out
+
+
+def _pdf_vertical(lines: list[dict]) -> list[dict]:
+    """The same for a page written top to bottom: PDFium hands the columns over from the left, and
+    they are read from the right. A paragraph ends where the next column begins with an indent, or
+    the column stops short of the next one's foot."""
+    lines = sorted(lines, key=lambda ln: -ln["left"])
+    widths = sorted(ln["right"] - ln["left"] for ln in lines)
+    em = widths[len(widths) // 2] or 1.0
+    groups = [[lines[0]]]
+    for a, b in zip(lines, lines[1:]):
+        if b["text"].startswith("\u3000") or a["foot"] > b["foot"] + 1.5 * em or abs((a["right"] - a["left"]) - (b["right"] - b["left"])) > 0.15 * em:
+            groups.append([])
+        groups[-1].append(b)
+    return [dict(text="".join(ln["text"].strip() for ln in g), lines=len(g), indented=g[0]["text"].startswith("\u3000")) for g in groups]
+
+
+def pdf_text(path: Path) -> list[dict]:
+    """A PDF's own text, read with PDFium (what a browser uses), as sentences with their page; []
+    when there is no Japanese in it: a scan, or a file PDFium cannot open.
+
+    PDFium rather than pypdf, which Anki Miner reads with, for two reasons. Many Japanese PDFs,
+    made by publishing programs, name their characters only by number in the Adobe-Japan1
+    collection, with no table back to text: pypdf returns nonsense for those, PDFium carries the
+    collection's tables. And PDFium says where each line sits.
+
+    The layout is used three ways: paragraphs end where it shows them to (_pdf_paragraphs); a line
+    that repeats page after page, the running head, is left out; and a paragraph left unfinished at
+    the foot of a page is joined to its other half on the next, past whatever stands between."""
+    try:
+        import pypdfium2  # noqa: PLC0415
+        doc = pypdfium2.PdfDocument(str(path))
+        pages = [_pdf_lines(doc[i].get_textpage()) for i in range(len(doc))]
+        doc.close()
+    except Exception:  # noqa: BLE001 - whatever is wrong with the file, the scan reader is next
+        return []
+    if sum(len(JAPANESE.findall(ln["text"])) for lines in pages for ln in lines) < 20:
+        return []
+    bare = lambda s: re.sub(r"[\d\s]", "", s)   # noqa: E731 - a running head differs only by its page number
+    seen: dict = {}
+    for lines in pages:
+        for key in {bare(ln["text"]) for ln in lines}:
+            seen[key] = seen.get(key, 0) + 1
+    often = max(3, (len(pages) + 1) // 2)
+    paras = [_pdf_paragraphs([ln for ln in lines if seen[bare(ln["text"])] < often or not bare(ln["text"])]) for lines in pages]
+    done = lambda s: s[-1] in ocr._END          # noqa: E731, SLF001
+    for here, after in zip(paras, paras[1:]):
+        cut = next((q for q in reversed(here) if q["lines"] > 1 and not done(q["text"])), None)
+        rest = next((q for q in after if q["lines"] > 1), None)
+        if cut and rest and not rest["indented"] and all(q["lines"] == 1 or done(q["text"]) for q in here[here.index(cut) + 1:]):
+            rest["text"] = cut["text"] + rest["text"]
+            here.remove(cut)
+    out = []
+    for n, page in enumerate(paras, 1):
+        for q in page:
+            out += [dict(text=s.strip(), location=f"p.{n}") for s in re.findall(rf"[^。！？!?]+[{ocr._END}]*", q["text"]) if len(s.strip()) > 1]   # noqa: SLF001
+    return out
 
 
 _JA = "\u3040-\u30ff\u3400-\u9fff\uff00-\uffef\u3000-\u303f"

@@ -417,6 +417,55 @@ def test_scanned_pdf_is_read_by_ocr(eng):
         ingest.delete_source(con, sid)
 
 
+def _cid_pdf(lines) -> bytes:
+    """A one-page PDF whose text is only Adobe-Japan1 character numbers: no font inside and no table
+    back to text, as publishing programs write Japanese. lines: (x, y, size, numbers)."""
+    stream = b"\n".join(f"BT /F1 {size} Tf {x} {y} Td <".encode() + "".join(f"{c:04X}" for c in cids).encode() + b"> Tj ET"
+                        for x, y, size, cids in lines)
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>",
+            b"<< /Type /Font /Subtype /Type0 /BaseFont /Ryumin-Light /Encoding /Identity-H /DescendantFonts [5 0 R] >>",
+            b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Ryumin-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor 6 0 R /DW 1000 >>",
+            b"<< /Type /FontDescriptor /FontName /Ryumin-Light /Flags 6 /FontBBox [0 -120 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream"]
+    out, at = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n".encode() + b"0000000000 65535 f \n" + b"".join(f"{a:010d} 00000 n \n".encode() for a in at)
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
+def test_pdf_text_by_number(eng, tmp_path):
+    """A PDF with selectable text that the first reader turns into nonsense is read a second way,
+    not sent to the scan reader."""
+    pdf = tmp_path / "numbered.pdf"
+    body = list(range(843, 873))
+    pdf.write_bytes(_cid_pdf([(200, 700, 16, [845, 847, 849]),                    # a centred heading, no full stop
+                              (40, 670, 10, body), (40, 655, 10, body[:12] + [635]),   # two lines, one sentence
+                              (40, 640, 10, [633] + body[:8] + [635])]))               # the next paragraph, indented
+    units = ingest.pdf_text(pdf)
+    assert [u["text"].replace("\u3000", "") for u in units] == ["いうえ", "あぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞたあぃいぅうぇえぉおかがき。", "あぃいぅうぇえぉ。"]
+    assert units[0]["location"] == "p.1"
+    # written top to bottom: the columns are read from the right, a sentence running over two of them
+    (tmp_path / "v.pdf").write_bytes(_cid_pdf([(500, 700, 12, [633] + body[:20]), (480, 700, 12, body[20:30] + [635]),
+                                               (460, 700, 12, [633] + body[:6] + [635])]).replace(b"/Identity-H", b"/Identity-V"))
+    assert [u["text"].replace("\u3000", "") for u in ingest.pdf_text(tmp_path / "v.pdf")] == ["あぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞた。", "あぃいぅうぇ。"]
+    (tmp_path / "not.pdf").write_bytes(b"nothing")
+    assert ingest.pdf_text(tmp_path / "not.pdf") == []                # then the scan reader is next
+    with db.session() as con:
+        sid = ingest.add(con, str(pdf), title="Numbered")
+    ingest.process(sid, *eng)
+    with db.session() as con:
+        r = con.execute("SELECT status, message, options FROM sources WHERE id=?", (sid,)).fetchone()
+        text = "".join(x[0] for x in con.execute("SELECT text FROM sentences WHERE source_id=? ORDER BY idx", (sid,)))
+        assert r["status"] == "done", r["message"]
+        assert "ocr" not in (r["options"] or "") and text.startswith("いうえ")
+        ingest.delete_source(con, sid)
+
+
 def test_web_pages(eng):
     from fastapi.testclient import TestClient
     from sumitsubo import web
@@ -1933,6 +1982,9 @@ def test_reader_dictionary(eng, tmp_path):
     assert all(l.count("\t") == 2 and len(l.split("\t")[0]) == 1 and l.split("\t")[0] in l.split("\t")[1] for l in klines)
     assert [l.split("\t")[0].encode() for l in klines] == sorted(l.split("\t")[0].encode() for l in klines)
     assert "検\t検出器\tけんしゅつき" in klines
+    info = {l.split("\t")[0]: l.split("\t") for l in (card / device.LOOKUP / "kanjiinfo.tsv").read_text(encoding="utf-8").split("\n")[:-1]}
+    assert all(len(v) == 6 for v in info.values()) and list(info) == sorted(info, key=lambda k: k.encode())
+    assert info["検"][1] == "ケン" and "examin" in info["検"][3] and info["検"][4] in {"1", "2", "3", "4", "5"}
     assert not (card / device.LOOKUP / "parts.bin").exists()                                   # no component files yet
     # kanji by parts, once the two component files are there
     import struct, zipfile

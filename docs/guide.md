@@ -150,9 +150,16 @@ Videos without captions, and recordings, need a Whisper model. Install it from t
 ("Install speech model", about 3 GB for large-v3), which runs Anki Miner's own installer, including
 the parts for an NVIDIA card.
 
+### PDFs
+
+A PDF's text is read by its layout: a heading stays apart from the sentence under it, the line that
+repeats at the top of every page is left out, a sentence cut by a page break is joined again, and
+vertical pages are read from the right. Headings and captions still come through, as short lines
+of their own.
+
 ### Scanned PDFs
 
-A PDF that is only page images has no text for Anki Miner to read. Sumitsubo then runs
+A PDF that is only page images has no text to read. Sumitsubo then runs
 [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF) with Tesseract's Japanese models: horizontal text
 first, and vertical text if that finds little Japanese. This is an optional install:
 
@@ -314,7 +321,8 @@ your progress on it.
 paper: you type the reading in kana, or pick the parts you recognise in a kanji, and save the word
 to a word list. For that the sync writes a word index to the card once (about 15 MB; over Wi-Fi
 the first time takes a few minutes). The kanji parts come with `sumitsubo setup`; if you set up
-before 0.12.0, run it once more (only the two small files are fetched), then sync. Each
+before 0.12.0, run it once more (only the two small files are fetched), then sync. A kanji found
+that way is shown with its readings and meanings, and can be saved on its own. Each
 word list arrives as a source of its own, named after the list, and its words get cards ahead of
 other new cards. Make a list beforehand under Add a source ("A word list for the reader"), with
 `sumitsubo new-list NAME`, or on the reader itself.

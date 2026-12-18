@@ -387,6 +387,8 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
                   finds a prefix without holding anything in memory; common words first in a reading
     kanji.tsv     to go from a kanji to words: per kanji the commonest words written with it
                   ("kanji<TAB>form<TAB>reading"), sorted by kanji
+    kanjiinfo.tsv what to show of a kanji itself: "kanji<TAB>on<TAB>kun<TAB>meanings<TAB>JLPT level
+                  <TAB>school grade", sorted by kanji; a level or grade it has none of is empty
     parts.bin     to find a kanji by the parts one recognises (see _write_parts); only when the
                   component files are there (sumitsubo setup fetches them)"""
     from . import dictdata  # noqa: PLC0415
@@ -403,7 +405,7 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
             except sqlite3.OperationalError:
                 return []
         version = (rows_of("SELECT value FROM meta WHERE key='version'") or [[f"built {int(dictdata.db_path().stat().st_mtime)}"]])[0][0]
-        stamp = f"2 {version} parts {comp['version'] if comp else 'none'}"
+        stamp = f"3 {version} parts {comp['version'] if comp else 'none'}"
         mark = folder / "version"
         if not force and (folder / "readings.tsv").exists() and mark.exists() and mark.read_text(encoding="utf-8").strip() == stamp:
             return False
@@ -419,6 +421,7 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
         for form, seq, d in dcon.execute("SELECT form, seq, dict FROM forms WHERE is_kana=1"):
             if (seq, d) not in written or (seq, d) in usually:
                 rows.add((dictdata.hira(form), form))
+        kanji_info = rows_of("SELECT literal, ons, kuns, meaning, jlpt, grade, freq FROM kanji")
         kanji_freq = {lit: (freq if freq else 10**6, grade if grade else 99) for lit, freq, grade in rows_of("SELECT literal, freq, grade FROM kanji")}
     finally:
         dcon.close()
@@ -442,6 +445,11 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
         for ch in sorted(by_kanji, key=lambda c: c.encode("utf-8")):
             for form, reading in by_kanji[ch]:
                 f.write(f"{ch}\t{form}\t{reading}\n")
+    flat = lambda s: " ".join((s or "").split())[:150]   # noqa: E731
+    with open(folder / "kanjiinfo.tsv", "w", encoding="utf-8", newline="\n") as f:
+        for lit, ons, kuns, meaning, jlpt, grade, freq in sorted(kanji_info, key=lambda r: r[0].encode("utf-8")):
+            level = analyze.kanji_level(dict(literal=lit, jlpt=jlpt, freq=freq), lit)
+            f.write(f"{lit}\t{flat(ons)}\t{flat(kuns)}\t{flat(meaning)}\t{level or ''}\t{grade or ''}\n")
     parts = 0
     if comp:
         order = sorted(comp["kanji"], key=lambda k: (*kanji_freq.get(k, (10**6, 99)), ord(k)))
@@ -1160,7 +1168,7 @@ def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None,
         if (mine / "version").exists() and (mine / "version").read_text(encoding="utf-8").strip() != theirs:
             mkdir("/sumitsubo", "lookup")
             say("Sending the Dictionary's word index. This takes a few minutes the first time.")
-            for name in ("readings.tsv", "kanji.tsv", "parts.bin", "version"):      # the version last: it says the rest arrived
+            for name in ("readings.tsv", "kanji.tsv", "kanjiinfo.tsv", "parts.bin", "version"):      # the version last: it says the rest arrived
                 if (mine / name).exists():
                     upload(mine / name, "/" + LOOKUP)
     todo = books(con)
