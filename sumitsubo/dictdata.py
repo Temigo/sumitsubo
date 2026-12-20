@@ -30,11 +30,13 @@ SCHEMA = """
 DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS forms; DROP TABLE IF EXISTS readings;
 DROP TABLE IF EXISTS names; DROP TABLE IF EXISTS kanji; DROP TABLE IF EXISTS meta;
 CREATE TABLE entries(seq INTEGER, dict TEXT, gloss TEXT, pos TEXT, common INT, jlpt INT, uk INT,
-                     reg TEXT, PRIMARY KEY(seq, dict));      -- reg: respectful, humble, polite, formal, colloquial
+                     reg TEXT, kinds TEXT, PRIMARY KEY(seq, dict));
+                     -- reg: respectful, humble, polite, formal, colloquial
+                     -- kinds: what sort of word, of those worth saying on a card (KINDS), comma-separated
 CREATE TABLE forms(form TEXT, seq INTEGER, is_kana INT, common INT, dict TEXT);
 CREATE TABLE readings(term TEXT, reading TEXT, seq INTEGER);
 CREATE TABLE names(form TEXT PRIMARY KEY);
-CREATE TABLE kanji(literal TEXT PRIMARY KEY, ons TEXT, kuns TEXT, meaning TEXT, jlpt INT, grade INT, freq INT);
+CREATE TABLE kanji(literal TEXT PRIMARY KEY, ons TEXT, kuns TEXT, meaning TEXT, jlpt INT, grade INT, freq INT, strokes INT);
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS custom(term TEXT PRIMARY KEY, reading TEXT, gloss TEXT, source TEXT);
 CREATE TABLE IF NOT EXISTS freq(term TEXT PRIMARY KEY, rank INT, source TEXT);
@@ -164,6 +166,56 @@ def _gloss(senses: list[list[str]], fields: list[list[str]] | None = None) -> st
     return " | ".join(out)
 
 
+# JMdict's usage tags that name a sort of word: the tag (as jmdict-simplified gives it, and as the
+# full dictionary spells it out) and what a card calls it.
+KINDS = (("yoji", "yojijukugo", "four-character word"), ("proverb", "proverb", "proverb"), ("id", "idiomatic expression", "idiom"))
+
+
+def kinds_of(tags) -> str:
+    tags = set(tags)
+    return ",".join(label for code, spelt, label in KINDS if code in tags or spelt in tags)
+
+
+# A word's class in a few words. JMdict has some two hundred classes; a card wants "godan verb",
+# not "Godan verb with 'ku' ending". Each line: what to look for (a tag, or the start of JMdict's
+# description of it), and the label. The first that matches in each group is used.
+_CLASSES = (
+    (("v1", "Ichidan verb"), "ichidan verb"), (("v5", "Godan verb"), "godan verb"), (("vk", "Kuru verb"), "kuru verb"),
+    (("vs-i", "vs-s", "suru verb"), "suru verb"), (("vz",), "ichidan verb"),
+    (("adj-i", "adj-ix", "adjective (keiyoushi)"), "i-adjective"), (("adj-na", "adjectival nouns"), "na-adjective"),
+    (("adj-t", "'taru' adjective"), "taru-adjective"), (("adj-pn", "pre-noun adjectival"), "pre-noun adjectival"),
+    (("n", "noun (common)", "noun"), "noun"), (("pn", "pronoun"), "pronoun"), (("num", "numeric"), "numeral"), (("ctr", "counter"), "counter"),
+    (("adv", "adv-to", "adverb"), "adverb"), (("conj", "conjunction"), "conjunction"), (("int", "interjection"), "interjection"),
+    (("prt", "particle"), "particle"), (("aux-v", "aux-adj", "aux", "auxiliary"), "auxiliary"), (("cop", "copula"), "copula"),
+    (("pref", "prefix", "used as a prefix"), "prefix"), (("suf", "suffix", "used as a suffix"), "suffix"), (("exp", "expressions"), "expression"),
+)
+
+
+def word_class(pos: str) -> str:
+    """JMdict's parts of speech for an entry, as a card says them: "godan verb, transitive",
+    "noun, suru verb", "na-adjective". At most three, the verb or adjective first."""
+    raw = pos or ""
+    tags = {p.strip() for p in raw.split(",") if p.strip()}
+
+    def has(*keys):
+        return any(k in tags or any(t.startswith(k + " ") and not t.startswith(("noun or ", "nouns which")) for t in tags) or (k == "v5" and any(t.startswith("v5") and " " not in t for t in tags))
+                   for k in keys)
+    out = []
+    for keys, label in _CLASSES:
+        if has(*keys) and label not in out:
+            out.append(label)
+    verb = any("verb" in x for x in out)
+    if has("vs", "noun or participle which takes the aux. verb suru") and "suru verb" not in out:
+        out.insert(1 if "noun" in out else 0, "suru verb")
+    if verb and has("vt", "transitive verb") != has("vi", "intransitive verb"):
+        out.insert(1, "transitive" if has("vt", "transitive verb") else "intransitive")
+    order = lambda x: (0 if "verb" in x and x != "suru verb" else 1 if x in ("transitive", "intransitive") else 2 if "adjective" in x else 3)  # noqa: E731
+    out = sorted(out, key=order)
+    if len(out) > 1 and "expression" in out and verb:
+        out.remove("expression")              # 腹が立つ: the verb says more
+    return ", ".join(out[:3])
+
+
 def _jmdict_simplified(path: Path):
     """Yield normalized entries from a jmdict-simplified JSON file."""
     for w in _load_json(path)["words"]:
@@ -178,7 +230,8 @@ def _jmdict_simplified(path: Path):
                                 [s.get("field", []) for s in senses]),
                    pos=",".join(sorted({p for s in senses for p in s.get("partOfSpeech", [])})),
                    uk=any("uk" in s.get("misc", []) for s in senses),
-                   reg=register.of_tags(m for s in senses[:1] for m in s.get("misc", [])))    # the main sense only
+                   reg=register.of_tags(m for s in senses[:1] for m in s.get("misc", [])),    # the main sense only
+                   kinds=kinds_of(m for s in senses[:1] for m in s.get("misc", [])))
 
 
 def _kanjidic_simplified(path: Path):
@@ -190,7 +243,7 @@ def _kanjidic_simplified(path: Path):
             meanings += [m["value"] for m in g.get("meanings", []) if m.get("lang", "en") == "en"]
         misc = c.get("misc", {})
         yield (c["literal"], " ".join(ons), " ".join(kuns), "; ".join(meanings[:4]),
-               misc.get("jlptLevel"), misc.get("grade"), misc.get("frequency"))
+               misc.get("jlptLevel"), misc.get("grade"), misc.get("frequency"), (misc.get("strokeCounts") or [None])[0])
 
 
 def _jamdict(path: str):
@@ -219,7 +272,8 @@ def _jamdict(path: str):
                        gloss=_gloss([gl.get(s, []) for s in sids]),
                        pos=",".join(sorted({p for s in sids for p in pos.get(s, [])})),
                        uk=any("word usually written using kana alone" in misc.get(s, []) for s in sids),
-                       reg=register.of_tags(m for s in sids[:1] for m in misc.get(s, [])))
+                       reg=register.of_tags(m for s in sids[:1] for m in misc.get(s, [])),
+                       kinds=kinds_of(m for s in sids[:1] for m in misc.get(s, [])))
 
     def kanji_rows():
         rd, mn = {}, {}
@@ -228,10 +282,10 @@ def _jamdict(path: str):
         for cid, val in src.execute("SELECT g.cid, m.value FROM meaning m JOIN rm_group g ON g.ID=m.gid WHERE m.m_lang='' OR m.m_lang='en'"):
             mn.setdefault(cid, []).append(val)
         num = lambda v: int(v) if str(v or "").isdigit() else None
-        for cid, lit, grade, freq, jlpt in src.execute("SELECT ID, literal, grade, freq, jlpt FROM character"):
+        for cid, lit, grade, freq, jlpt, strokes in src.execute("SELECT ID, literal, grade, freq, jlpt, stroke_count FROM character"):
             r = rd.get(cid, {})
             yield (lit, " ".join(r.get("ja_on", [])), " ".join(r.get("ja_kun", [])), "; ".join(mn.get(cid, [])[:4]),
-                   num(jlpt), num(grade), num(freq))
+                   num(jlpt), num(grade), num(freq), num(strokes))
     names = (r[0] for r in src.execute("SELECT text FROM NEKanji UNION SELECT text FROM NEKana"))
     return entries(), kanji_rows(), names
 
@@ -273,7 +327,7 @@ def build(jmdict: str | None = None, kanjidic: str | None = None, jlpt_dir: str 
     E, F, R = [], [], []
     for e in entries:
         common = any(c for _, c in e["kanji"]) or any(c for _, c, _ in e["kana"])
-        E.append((e["seq"], "jmdict-en", e["gloss"], e["pos"], int(common), jlpt.get(e["seq"]), int(e["uk"]), e.get("reg")))
+        E.append((e["seq"], "jmdict-en", e["gloss"], e["pos"], int(common), jlpt.get(e["seq"]), int(e["uk"]), e.get("reg"), e.get("kinds") or ""))
         F += [(k, e["seq"], 0, int(c), "jmdict-en") for k, c in e["kanji"]]
         F += [(k, e["seq"], 1, int(c), "jmdict-en") for k, c, _ in e["kana"]]
         for kana, _, applies in e["kana"]:
@@ -281,11 +335,11 @@ def build(jmdict: str | None = None, kanjidic: str | None = None, jlpt_dir: str 
                 if applies is None or k in applies:
                     R.append((k, hira(kana), e["seq"]))
         n += 1
-    con.executemany("INSERT OR IGNORE INTO entries VALUES(?,?,?,?,?,?,?,?)", E)
+    con.executemany("INSERT OR IGNORE INTO entries VALUES(?,?,?,?,?,?,?,?,?)", E)
     con.executemany("INSERT INTO forms VALUES(?,?,?,?,?)", F)
     con.executemany("INSERT INTO readings VALUES(?,?,?)", R)
     con.executemany("INSERT OR IGNORE INTO names VALUES(?)", ((x,) for x in names))
-    nk = con.executemany("INSERT OR IGNORE INTO kanji VALUES(?,?,?,?,?,?,?)", kanji_rows).rowcount
+    nk = con.executemany("INSERT OR IGNORE INTO kanji VALUES(?,?,?,?,?,?,?,?)", kanji_rows).rowcount
     con.executescript(INDEXES)
     con.execute("INSERT INTO meta VALUES('version', ?)", (version,))
     con.commit()
@@ -509,7 +563,8 @@ class Dictionary:
                 r, rs = best
                 res = dict(seq=r["seq"], reading=rd if rd in rs else (rs[0] if rs else rd), gloss=r["gloss"],
                            jlpt=r["jlpt"], common=r["common"], pos=r["pos"], custom=False,
-                           reg=r["reg"] if "reg" in r.keys() else None)      # absent in a dictionary built before 0.3.1
+                           reg=r["reg"] if "reg" in r.keys() else None,      # absent in a dictionary built before 0.3.1
+                           kinds=r["kinds"] if "kinds" in r.keys() else "")  # and this one before 0.15.0
         self._cache[key] = res
         return res
 

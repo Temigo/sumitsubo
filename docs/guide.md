@@ -98,6 +98,11 @@ FSRS, through the [py-fsrs](https://github.com/open-spaced-repetition/py-fsrs) l
   mature, young, new but already queued by an earlier source, and new here.
 - **Every item you have met has a card** unless it is suspended. New cards are the ones to learn;
   the rest wait for their due date. Pages show the cards still to learn by default.
+- **What a card says about its word.** Under the word, its class in a few words (noun, godan verb,
+  na-adjective...) and, where the dictionary marks it, that it is a four-character word, a proverb
+  or an idiom. A kanji card lists every reading of the kanji, the one it asks for marked, and its
+  strokes. These come from the dictionary: after updating to 0.15.0 run `sumitsubo setup` once
+  more (it rebuilds the dictionary from the files already downloaded), then sync.
 - **A listening card** is its own skill and starts New. A **kanji reading** imported through a
   word inherits that word's state.
 

@@ -32,12 +32,13 @@ for e in entries:
                       kanji=[dict(text=k, common=c) for k, c in e["kanji"]],
                       kana=[dict(text=k, common=c, appliesToKanji=a if a is not None else ["*"]) for k, c, a in e["kana"]],
                       sense=[dict(partOfSpeech=[p for p in e["pos"].split(",") if p], field=[],
-                                  misc=(["uk"] if e["uk"] else []) + ([dict(respectful="hon", humble="hum", polite="pol", formal="form", colloquial="col")[e["reg"]]] if e.get("reg") else []),
+                                  misc=(["uk"] if e["uk"] else []) + ([dict(respectful="hon", humble="hum", polite="pol", formal="form", colloquial="col")[e["reg"]]] if e.get("reg") else [])
+                                  + [code for code, _, label in dictdata.KINDS if label in (e.get("kinds") or "").split(",")],
                                   gloss=[dict(lang="eng", text=g) for g in e["gloss"].replace(" | ", "; ").split("; ") if g])]))
 chars = []
-for lit, ons, kuns, meaning, jlpt, grade, freq in kanji_rows:
+for lit, ons, kuns, meaning, jlpt, grade, freq, strokes in kanji_rows:
     if lit in text or any(lit in k["text"] for w in words for k in w["kanji"]):
-        chars.append(dict(literal=lit, misc=dict(grade=grade, frequency=freq, jlptLevel=jlpt),
+        chars.append(dict(literal=lit, misc=dict(grade=grade, frequency=freq, jlptLevel=jlpt, strokeCounts=[strokes] if strokes else []),
                           readingMeaning=dict(groups=[dict(
                               readings=[dict(type="ja_on", value=r) for r in ons.split()] + [dict(type="ja_kun", value=r) for r in kuns.split()],
                               meanings=[dict(lang="en", value=m) for m in meaning.split("; ") if m])])))

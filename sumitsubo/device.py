@@ -15,6 +15,10 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
                   "source~place~text"; K: words "word~reading~meaning"; X: members
                   "head~word~reading~meaning~role~sentence")  10 meaning, senses separated by " | "
                   11 extra (W: register; C: the hint; K: one sentence)
+                  12 "1" when it was saved in the reader
+                  13 about the head, parts separated by \x1f (W, L, C: its class, as "godan verb,
+                  transitive", then its kinds, as "four-character word"; K: the kanji's on readings,
+                  its kun readings, its strokes). A reader that does not know this column ignores it.
 
     lists.tsv     the word lists the reader's Dictionary can save a looked-up word to, one name a line
     index.bin     what the device needs to schedule, a fixed 40 bytes per card in the order of cards.tsv,
@@ -388,7 +392,7 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
     kanji.tsv     to go from a kanji to words: per kanji the commonest words written with it
                   ("kanji<TAB>form<TAB>reading"), sorted by kanji
     kanjiinfo.tsv what to show of a kanji itself: "kanji<TAB>on<TAB>kun<TAB>meanings<TAB>JLPT level
-                  <TAB>school grade", sorted by kanji; a level or grade it has none of is empty
+                  <TAB>school grade<TAB>strokes", sorted by kanji; what it has none of is empty
     parts.bin     to find a kanji by the parts one recognises (see _write_parts); only when the
                   component files are there (sumitsubo setup fetches them)"""
     from . import dictdata  # noqa: PLC0415
@@ -405,7 +409,7 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
             except sqlite3.OperationalError:
                 return []
         version = (rows_of("SELECT value FROM meta WHERE key='version'") or [[f"built {int(dictdata.db_path().stat().st_mtime)}"]])[0][0]
-        stamp = f"3 {version} parts {comp['version'] if comp else 'none'}"
+        stamp = f"4 {version} parts {comp['version'] if comp else 'none'}"
         mark = folder / "version"
         whole = all((folder / n).exists() and (folder / n).stat().st_size for n in ("readings.tsv", "kanji.tsv", "kanjiinfo.tsv"))
         if not force and whole and mark.exists() and mark.read_text(encoding="utf-8").strip() == stamp:
@@ -422,7 +426,8 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
         for form, seq, d in dcon.execute("SELECT form, seq, dict FROM forms WHERE is_kana=1"):
             if (seq, d) not in written or (seq, d) in usually:
                 rows.add((dictdata.hira(form), form))
-        kanji_info = rows_of("SELECT literal, ons, kuns, meaning, jlpt, grade, freq FROM kanji")
+        has_strokes = "strokes" in {r[1] for r in dcon.execute("PRAGMA table_info(kanji)")}    # a dictionary built since 0.15.0
+        kanji_info = rows_of(f"SELECT literal, ons, kuns, meaning, jlpt, grade, freq, {'strokes' if has_strokes else 'NULL'} FROM kanji")
         kanji_freq = {lit: (freq if freq else 10**6, grade if grade else 99) for lit, freq, grade in rows_of("SELECT literal, freq, grade FROM kanji")}
     finally:
         dcon.close()
@@ -448,9 +453,9 @@ def write_lookup(card: Path, say=lambda s: None, force: bool = False, con=None) 
                 f.write(f"{ch}\t{form}\t{reading}\n")
     flat = lambda s: " ".join((s or "").split())[:150]   # noqa: E731
     with open(folder / "kanjiinfo.tsv", "w", encoding="utf-8", newline="\n") as f:
-        for lit, ons, kuns, meaning, jlpt, grade, freq in sorted(kanji_info, key=lambda r: r[0].encode("utf-8")):
+        for lit, ons, kuns, meaning, jlpt, grade, freq, strokes in sorted(kanji_info, key=lambda r: r[0].encode("utf-8")):
             level = analyze.kanji_level(dict(literal=lit, jlpt=jlpt, freq=freq), lit)
-            f.write(f"{lit}\t{flat(ons)}\t{flat(kuns)}\t{flat(meaning)}\t{level or ''}\t{grade or ''}\n")
+            f.write(f"{lit}\t{flat(ons)}\t{flat(kuns)}\t{flat(meaning)}\t{level or ''}\t{grade or ''}\t{strokes or ''}\n")
     parts = 0
     if comp:
         order = sorted(comp["kanji"], key=lambda k: (*kanji_freq.get(k, (10**6, 99)), ord(k)))
@@ -669,14 +674,26 @@ def write(con, dest: Path | None = None) -> Path:
         g = guid_of.get(card_id)
         return states[g]["mem"] is None if g in states else not seeds.get(g)
     guid_of = {r["id"]: r["guid"] for r in con.execute("SELECT id, guid FROM cards")}
+    from . import dictdata  # noqa: PLC0415
+    dic = dictdata.Dictionary() if dictdata.db_path().exists() else None
+
+    def about(lemma, reading):                          # a word's class and kinds, from the dictionary
+        e = dic.lookup(lemma, reading) if dic else None
+        if not e or e.get("custom"):
+            return ""
+        return (dictdata.word_class(e.get("pos") or "") + SEP + (e.get("kinds") or "").replace(",", ", ")).strip(SEP)
+
+    def about_kanji(literal):                           # every reading of the kanji, and its strokes
+        k = dic.kanji(literal) if dic and len(literal) == 1 else None
+        return SEP.join((k["ons"] or "", k["kuns"] or "", str(k.get("strokes") or ""))) if k else ""
     card_id = {}                                        # guid -> card id, for the order
     with open(root / "cards.tsv", "w", encoding="utf-8", newline="\n") as f:
         def line(*cols):
             nonlocal at
-            text = "\t".join(_clean(c) if i not in (9,) else str(c) for i, c in enumerate(cols)) + "\n"
+            text = "\t".join(_clean(c) if i not in (9, 13) else str(c) for i, c in enumerate(cols)) + "\n"
             f.write(text)
             members = [int(x) for x in str(cols[8]).split(",") if x.strip().isdigit()] if cols[1] == "X" else []
-            index.append([cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], cols[12] == "1", at, members, 0])
+            index.append([cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], cols[12] == "1", at, members, 0])   # noqa: E501
             at += len(text.encode("utf-8"))
         for c in con.execute("SELECT c.* FROM cards c JOIN items i ON i.id=c.item_id WHERE i.band<>'suspended' ORDER BY c.source_id, c.rank"):
             v = cards.view(con, c)
@@ -692,11 +709,11 @@ def write(con, dest: Path | None = None) -> Path:
             if k in "WL":
                 with_card.add(v["item_id"]) if k == "W" else None
                 line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [v["item_id"]]),
-                     v["lemma"], v["reading"], sents, v["gloss"], v["register"] or "", first)
+                     v["lemma"], v["reading"], sents, v["gloss"], v["register"] or "", first, about(v["lemma"], v["reading"]))
             elif k == "C":
                 with_card.add(v["item_id"])
                 line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [v["item_id"]]),
-                     v["lemma"], v["reading"], sents, v["gloss"], v["hint"] or "", first)
+                     v["lemma"], v["reading"], sents, v["gloss"], v["hint"] or "", first, about(v["lemma"], v["reading"]))
             else:   # kanji in context: the words that use this reading, the one from your source first
                 words = SEP.join(f"{w['lemma']}~{w['reading']}~{_clean(w['gloss']).replace('~', '-')}" for w in v["words"])
                 large.update(v["words"][0]["lemma"] if v["words"] else v["lemma"])
@@ -707,7 +724,7 @@ def write(con, dest: Path | None = None) -> Path:
                     a, b = one["text"].split(one["surface"], 1)
                     sent = _sentence(con, dict(id=one["id"], parts=(a, one["surface"], b), text=one["text"], location=one["location"], source_id=one["source_id"]), v["words"][0]["id"])
                 line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [w["id"] for w in v["words"]]),
-                     v["lemma"], v["reading"], words, v["gloss"], sent, "")
+                     v["lemma"], v["reading"], words, v["gloss"], sent, "", about_kanji(v["lemma"]))
             n += 1
         for c in contrast.listing(con, limit=10**9):          # contrast cards: one line per set
             ms = c["members"]
@@ -724,7 +741,7 @@ def write(con, dest: Path | None = None) -> Path:
                     sent = f"{_clean(a)}{T0}{s['surface']}{T1}{_clean(b)}"
                 parts.append("~".join(_clean(x).replace("~", "-") for x in (
                     m["lemma"], w.get("lemma") or m["lemma"], w.get("reading") or m["reading"], w.get("gloss") or m["gloss"], m.get("role") or "")) + "~" + sent)
-            line(c["guid"], "X", 0, 0, 0, "", _occ(con, [m["id"] for m in ms]), c["kind"], ",".join(str(m["id"]) for m in ms), SEP.join(parts), "", "", "")
+            line(c["guid"], "X", 0, 0, 0, "", _occ(con, [m["id"] for m in ms]), c["kind"], ",".join(str(m["id"]) for m in ms), SEP.join(parts), "", "", "", "")
             n += 1
     with open(root / "sources.tsv", "w", encoding="utf-8", newline="\n") as f:
         for s in con.execute("SELECT * FROM sources WHERE status='done' ORDER BY id"):

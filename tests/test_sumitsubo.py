@@ -1373,7 +1373,23 @@ def test_device_deck_and_log(eng, tmp_path):
         stats, out = device.sync_folder(con, tmp_path)
         assert stats is None and (out / "deck" / "deck.ini").exists() and not (out / "deck" / "deck.txt").exists()
         lines = [l.split("\t") for l in (out / "deck" / "cards.tsv").read_text(encoding="utf-8").splitlines()]
-        assert lines and all(len(c) == 13 for c in lines)
+        assert lines and all(len(c) == 14 for c in lines)
+        # what the dictionary says about the head: a word's class (and kinds), a kanji's readings and strokes
+        from sumitsubo import dictdata
+        classes = {c[7]: c[13].split("\x1f") for c in lines if c[1] == "W" and c[13]}
+        assert classes and all(k[0] and k[0] == k[0].lower() for k in classes.values())
+        some = next(c for c in lines if c[1] == "K" and c[13])
+        ons, kuns, strokes = some[13].split("\x1f")
+        k = dictdata.Dictionary().kanji(some[7])
+        assert (ons, kuns) == (k["ons"], k["kuns"]) and strokes == str(k["strokes"] or "") and (ons or kuns)
+        assert all(c[13] == "" for c in lines if c[1] == "X")
+        assert dictdata.word_class("v1,vt") == "ichidan verb, transitive" and dictdata.word_class("v5k,vi") == "godan verb, intransitive"
+        assert dictdata.word_class("n,vs,vt,vi") == "noun, suru verb" and dictdata.word_class("adj-na") == "na-adjective" and dictdata.word_class("adj-i") == "i-adjective"
+        assert dictdata.word_class("exp,v5t") == "godan verb" and dictdata.word_class("exp") == "expression" and dictdata.word_class("") == ""
+        assert dictdata.word_class("Ichidan verb,transitive verb") == "ichidan verb, transitive"            # as the full dictionary spells them
+        assert dictdata.word_class("adverb (fukushi),noun or participle which takes the aux. verb suru") == "adverb, suru verb"
+        assert dictdata.kinds_of(["yoji"]) == "four-character word" and dictdata.kinds_of(["proverb", "id", "uk"]) == "proverb,idiom" and dictdata.kinds_of([]) == ""
+        assert dictdata.kinds_of(["yojijukugo", "idiomatic expression"]) == "four-character word,idiom"
         new = next(c for c in lines if c[1] == "W" and c[5] == "")
         seeded = next(c for c in lines if c[1] == "W" and c[5])
         assert "\x01" in new[9] and "format=3" in (out / "deck" / "deck.ini").read_text() and "retention=0.90" in (out / "deck" / "deck.ini").read_text()
@@ -2041,7 +2057,8 @@ def test_reader_dictionary(eng, tmp_path):
     assert [l.split("\t")[0].encode() for l in klines] == sorted(l.split("\t")[0].encode() for l in klines)
     assert "検\t検出器\tけんしゅつき" in klines
     info = {l.split("\t")[0]: l.split("\t") for l in (card / device.LOOKUP / "kanjiinfo.tsv").read_text(encoding="utf-8").split("\n")[:-1]}
-    assert all(len(v) == 6 for v in info.values()) and list(info) == sorted(info, key=lambda k: k.encode())
+    assert all(len(v) == 7 for v in info.values()) and list(info) == sorted(info, key=lambda k: k.encode())
+    assert info["検"][6] == "12"                                                              # its strokes
     assert info["検"][1] == "ケン" and "examin" in info["検"][3] and info["検"][4] in {"1", "2", "3", "4", "5"}
     assert not (card / device.LOOKUP / "parts.bin").exists()                                   # no component files yet
     # kanji by parts, once the two component files are there
