@@ -2428,3 +2428,87 @@ def test_grammar_lists_and_phrases(eng, tmp_path):
         patterns.scan(con)
         assert not con.execute("SELECT 1 FROM hits WHERE source_id=?", (sid,)).fetchone()
 
+
+def test_grammar_dictionary_of_your_own(eng, tmp_path):
+    """A grammar dictionary in Yomitan format, as a folder or a zip: its entries stand beside the
+    patterns of the list, and a headword the list lacks can be put on a list of your own."""
+    import json
+    import zipfile
+
+    from sumitsubo import grammardict, patterns
+    d = tmp_path / "dict"
+    d.mkdir()
+    (d / "index.json").write_text(json.dumps(dict(title="試験文法辞典", format=3, revision="t1", attribution="test")), encoding="utf-8")
+    bank = [
+        ["ものの", "ものの", "", "", 0, ["文法項目 | ものの | 上級\n [解説]\n A conjunction.\n\n [意味]\n Although; though\n\n [例文]\n (a) 引き受けたものの、自信がない。"], 1, "上級"],
+        ["〜に基づいて", "にもとづいて", "", "", 0, [{"type": "structured-content", "content": [
+            "【意味】\n", {"tag": "span", "style": {"fontWeight": "bold"}, "content": "〜を基礎にして"}, {"tag": "br"},
+            {"tag": "img", "path": "x.png"}, {"tag": "a", "href": "https://example.org/x", "content": "link"}]}], 2, "N2"],
+        ["や否や", "やいなや", "", "", 0, ["[意味]\n 〜するとすぐに\n\n例文\n・ベルが鳴るや否や、教室を出た。"], 3, "N1"],
+        ["が", "が", "", "", 0, ["a particle"], 4, ""],
+        ["とたん", "とたん", "", "", 0, [""], 5, ""],
+    ]
+    (d / "term_bank_1.json").write_text(json.dumps(bank, ensure_ascii=False), encoding="utf-8")
+    index, entries = grammardict.read(d)
+    assert index["title"] == "試験文法辞典" and [e[0] for e in entries] == ["ものの", "に基づいて", "や否や", "が"]       # 〜 taken off; the empty one left out
+    assert entries[1][2] == "【意味】\n〜を基礎にして\nlink" and entries[0][3] == "上級"
+    assert grammardict.meaning(entries[0][2]) == "Although; though" and grammardict.meaning(entries[1][2]) == "〜を基礎にして"
+    assert grammardict.meaning(entries[2][2]) == "〜するとすぐに" and grammardict.meaning("") == ""
+    z = tmp_path / "inner.zip"
+    with zipfile.ZipFile(z, "w") as f:                      # everything inside one folder, as some are packed
+        f.write(d / "index.json", "pack/index.json")
+        f.write(d / "term_bank_1.json", "pack/term_bank_1.json")
+    assert grammardict.read(z)[1] == entries
+    (tmp_path / "not.zip").write_text("no", encoding="utf-8")
+    with pytest.raises(ValueError):
+        grammardict.read(tmp_path / "not.zip")
+    with pytest.raises(ValueError):
+        grammardict.read(tmp_path)
+
+    g = patterns.grammar()
+    assert grammardict.covers(g["monono"], "ものの") and grammardict.covers(g["nimotozuite"], "に基づいて") and grammardict.covers(g["nioite"], "における")
+    assert grammardict.covers(g["zaruwoenai"], "ざるを得ない") and not grammardict.covers(g["monono"], "もの") and not grammardict.covers(g["dearu"], "であれ")
+    assert not any(grammardict.covers(p, "や否や") for p in g.values())
+
+    before = patterns.version()
+    assert grammardict.add(z) == ("試験文法辞典", 4) and grammardict.add(d) == ("試験文法辞典", 4) and len(grammardict.loaded()) == 1
+    links = grammardict.links()
+    assert [x["head"] for x in links["monono"]] == ["ものの"] and links["monono"][0]["title"] == "試験文法辞典" and "nimotozuite" in links and "dearu" not in links
+    sid = run(eng, text="引き受けたものの、自信がないと考えられる。\nベルが鳴るや否や、学生は教室を出た。\n雨がやむや否や、観測を始めた。\n", title="Dictionary test")
+    with db.session() as con:
+        row = next(r for r in patterns.grammar_list(con, sid) if r["id"] == "monono")
+        assert row["more"][0]["text"].startswith("文法項目") and not row["mine"]
+        cand = grammardict.candidates(con)
+        assert [(c["head"], c["n"], c["meaning"]) for c in cand] == [("や否や", 2, "〜するとすぐに")]             # が is too short to offer
+        assert grammardict.adopt("ここにない") is None
+        pid = grammardict.adopt("や否や", "試験文法辞典")
+        assert pid.startswith("my_") and grammardict.adopt("や否や") == pid and patterns.version() != before
+        mine = patterns.grammar()[pid]
+        assert mine.mine and mine.shown == "〜や否や" and mine.text == "〜するとすぐに" and mine.register == "neutral"
+        assert patterns.scan(con) >= 1                           # your list changed: every source is looked through again
+        row = next(r for r in patterns.grammar_list(con, sid) if r["id"] == pid)
+        assert row["n"] == 2 and row["mine"] and row["sentences"][0]["pieces"][1] == ("や否や", True)
+        assert grammardict.candidates(con) == [] and [r["id"] for r in patterns.grammar_list(con, None) if r["mine"]] == [pid]
+        patterns.pin(con, pid, True, sid)                        # and it can be a card like any other
+        assert analyze.rebuild_cards(con)["grammar"] == 1
+        v = cards.view(con, con.execute("SELECT * FROM cards WHERE kind='grammar'").fetchone())
+        assert v["lemma"] == "〜や否や" and v["parts"][1] == "や否や"
+    from fastapi.testclient import TestClient
+
+    from sumitsubo import web
+    with TestClient(web.app) as c:
+        page = c.get("/grammar").text
+        assert "〜や否や" in page and "Off my list" in page and "試験文法辞典" in page
+        assert "試験文法辞典" in c.get(f"/source/{sid}?show=grammar").text and "試験文法辞典: 4 entries" in c.get("/settings?tab=dictionaries").text
+        assert c.post("/grammar/adopt", data=dict(head="-", drop=pid), headers={"x-requested-with": "f"}).json() == dict(ok=True)
+        assert "Add to my list" in c.get("/grammar").text
+        with open(z, "rb") as fh:
+            r = c.post("/settings/grammar", files=dict(upload=("inner.zip", fh, "application/zip")), follow_redirects=False)
+        assert r.status_code == 303 and "Added" in urllib.parse.unquote(r.headers["location"])
+        r = c.post("/settings/grammar", data=dict(remove="試験文法辞典"), follow_redirects=False)
+        assert r.status_code == 303
+    with db.session() as con:
+        assert pid not in patterns.grammar() and not con.execute("SELECT 1 FROM cards WHERE kind='grammar'").fetchone()
+        assert grammardict.loaded() == [] and grammardict.links() == {} and grammardict.candidates(con) == []
+        assert all("more" in r and r["more"] == [] for r in patterns.grammar_list(con, sid))
+

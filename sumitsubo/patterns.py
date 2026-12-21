@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from . import db
+from . import config, db
 
 DATA = Path(__file__).parent / "data"
 VE = "(?:します|いたします|致します|させていただきます|したいと思います|していきます|していきたいと思います|させていただきたいと思います)"
@@ -40,6 +40,7 @@ class Pattern:
     register: str
     text: str
     example: str
+    mine: bool = False        # from your own list (custom_path), not the program's
 
 
 @dataclass(frozen=True)
@@ -68,14 +69,45 @@ def _rx(source: str) -> re.Pattern:
     return re.compile(source.replace("VE", VE))
 
 
+def custom_path() -> Path:
+    """Your own list of patterns, in your data folder: the same columns as grammar.tsv, the example
+    optional. grammardict.adopt writes to it; it can also be edited by hand."""
+    return config.data_dir() / "grammar-custom.tsv"
+
+
+def _custom_stamp():
+    p = custom_path()
+    return (str(p), p.stat().st_mtime_ns, p.stat().st_size) if p.exists() else None
+
+
 @lru_cache(maxsize=1)
-def grammar() -> dict:
+def _builtin() -> dict:
     out = {}
     for c in _lines("grammar.tsv"):
         if len(c) != 6 or c[3] not in REGISTERS or c[0] in out:
             raise ValueError(f"grammar.tsv: a line needs six columns, a known register and its own id: {c[:2]}")
         out[c[0]] = Pattern(c[0], c[1], _rx(c[2]), c[3], c[4], c[5])
     return out
+
+
+@lru_cache(maxsize=4)
+def _grammar(stamp) -> dict:
+    out = dict(_builtin())
+    if stamp:
+        for line in Path(stamp[0]).read_text(encoding="utf-8").splitlines():
+            c = [x.strip() for x in line.split("\t")] + [""]
+            if line.startswith("#") or len(c) < 6 or not c[0] or c[0] in out or c[3] not in REGISTERS:
+                continue                          # a line of your own that will not do is passed over, not fatal
+            try:
+                out[c[0]] = Pattern(c[0], c[1], _rx(c[2]), c[3], c[4], c[5], True)
+            except re.error:
+                continue
+    return out
+
+
+def grammar() -> dict:
+    """Every pattern: the program's list, then your own."""
+    return _grammar(_custom_stamp())
 
 
 @lru_cache(maxsize=1)
@@ -101,10 +133,15 @@ def phrases() -> dict:
     return _phrases()[1]
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=4)
+def _version(stamp) -> str:
+    mine = Path(stamp[0]).read_bytes() if stamp else b""
+    return hashlib.sha1((DATA / "grammar.tsv").read_bytes() + (DATA / "phrases.tsv").read_bytes() + mine).hexdigest()[:12]
+
+
 def version() -> str:
-    """Changes when either list does, so that the sources are looked through again."""
-    return hashlib.sha1((DATA / "grammar.tsv").read_bytes() + (DATA / "phrases.tsv").read_bytes()).hexdigest()[:12]
+    """Changes when a list does, yours included, so that the sources are looked through again."""
+    return _version(_custom_stamp())
 
 
 def match(rx: re.Pattern, text: str):
@@ -178,26 +215,29 @@ def pinned(con) -> dict:
     return {r["key"]: r["id"] for r in con.execute("SELECT id, key FROM items WHERE kind='grammar'")}
 
 
-def grammar_list(con, source_id: int, shown: int = SHOWN) -> list[dict]:
-    """The patterns a source uses, the most used first: how often, in how many sentences, and up to
-    `shown` of its sentences for each, each as (before, pattern, after) with the fixed parts."""
-    pats, pins, out = grammar(), pinned(con), []
-    for r in con.execute("SELECT pid, SUM(n) AS n, COUNT(*) AS sentences FROM hits WHERE kind=? AND source_id=? GROUP BY pid ORDER BY n DESC, pid",
-                         (G, source_id)).fetchall():
+def grammar_list(con, source_id: int | None, shown: int = SHOWN) -> list[dict]:
+    """The patterns a source uses (or, without a source, your whole library), the most used first:
+    how often, in how many sentences and sources, up to `shown` sentences for each, cut at the
+    fixed parts of the pattern, and what your grammar dictionaries say about it (more)."""
+    from . import grammardict  # noqa: PLC0415
+    pats, pins, out, said = grammar(), pinned(con), [], grammardict.links()
+    where, args = ("AND source_id=?", (source_id,)) if source_id is not None else ("", ())
+    for r in con.execute(f"""SELECT pid, SUM(n) AS n, COUNT(*) AS sentences, COUNT(DISTINCT source_id) AS sources FROM hits
+                             WHERE kind=? {where} GROUP BY pid ORDER BY n DESC, pid""", (G, *args)).fetchall():
         p = pats.get(r["pid"])
         if not p:
             continue
-        rows = con.execute("""SELECT h.sentence_id, h.start, h.stop, h.chunks, s.text FROM hits h JOIN sentences s ON s.id=h.sentence_id
-                              WHERE h.kind=? AND h.pid=? AND h.source_id=? ORDER BY ABS(LENGTH(s.text) - 30), s.id LIMIT ?""",
-                           (G, p.id, source_id, shown * 3)).fetchall()
+        rows = con.execute(f"""SELECT h.sentence_id, h.start, h.stop, h.chunks, s.text FROM hits h JOIN sentences s ON s.id=h.sentence_id
+                               WHERE h.kind=? AND h.pid=? {where.replace("source_id", "h.source_id")} ORDER BY ABS(LENGTH(s.text) - 30), s.id LIMIT ?""",
+                           (G, p.id, *args, shown * 3)).fetchall()
         seen, sents = set(), []
         for x in rows:
             if x["text"] in seen or len(sents) >= shown:
                 continue
             seen.add(x["text"])
             sents.append(dict(id=x["sentence_id"], text=x["text"], pieces=pieces(x["text"], _chunks(x["chunks"]))))
-        out.append(dict(id=p.id, shown=p.shown, register=p.register, text=p.text, n=r["n"], in_sentences=r["sentences"], sentences=sents,
-                        pinned=p.id in pins))
+        out.append(dict(id=p.id, shown=p.shown, register=p.register, text=p.text, n=r["n"], in_sentences=r["sentences"], sources=r["sources"],
+                        sentences=sents, pinned=p.id in pins, mine=p.mine, more=said.get(p.id, [])))
     return out
 
 

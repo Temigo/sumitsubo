@@ -80,7 +80,7 @@ b.hidden { border-bottom:2px solid var(--accent); padding:0 .15rem }
 {% set section = 'stats' if path.startswith('/stats') else 'reader' if path.startswith('/reader') else 'settings' if path.startswith('/settings') or path.startswith('/imports') else 'library' %}
 {% set nav = nav or {} %}
 {% set panes = {
-  'library': ('Library', [('Sources', '/', nav.sources, ['/source']), ('Cards', '/cards', nav.cards, ['/contrast', '/aside', '/export', '/families', '/phrases']), ('Add a source', '/add', '', ['/inbox'])]),
+  'library': ('Library', [('Sources', '/', nav.sources, ['/source']), ('Cards', '/cards', nav.cards, ['/contrast', '/aside', '/export', '/families', '/phrases', '/grammar']), ('Add a source', '/add', '', ['/inbox'])]),
   'stats': ('Statistics', [('Overview', '/stats', '', []), ('Kanji', '/stats/kanji', '', []), ('Reviews', '/stats/reviews', '', [])]),
   'reader': ('Reader', [('Sync', '/reader', '', []), ('Study settings', '/reader/study', '', []), ('Books', '/reader/books', nav.books, []), ('New card', '/reader/card', '', [])]),
   'settings': ('Settings', [('General', '/settings', '', []), ('Dictionaries', '/settings/dictionaries', '', []), ('Imports', '/imports', nav.imports, ['/imports/']), ('Engines', '/settings/engines', '', [])]) } %}
@@ -116,6 +116,8 @@ const LABEL = {known:'In review, a year out', ignored:'Suspended', learning:'New
 async function setSay(id, on) { const r = await post('/item/' + id + '/say', {on: on ? 1 : 0}); if (r.ok) location.reload(); }
 // A grammar pattern becomes a card, or stops being one; a set phrase is marked as one to say.
 async function setPin(id, on, source) { const r = await post('/grammar/' + id + '/pin', {on: on ? 1 : 0, source: source || 0}); if (r.ok) location.reload(); }
+async function adopt(head, title) { const r = await post('/grammar/adopt', {head: head, title: title}); if (r.ok) location.reload(); }
+async function unadopt(id) { const r = await post('/grammar/adopt', {head: '-', drop: id}); if (r.ok) location.reload(); }
 async function setPhrase(id, on) { const r = await post('/phrase/' + id + '/say', {on: on ? 1 : 0}); if (r.ok) location.reload(); }
 // Mark a word or kanji reading. Every row of that item on the page dims and offers an undo.
 async function setStatus(id, status, el, undoTo) {

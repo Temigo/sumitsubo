@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}
+{% block title %}Patterns · Sumitsubo{% endblock %}
+{% block main %}
+<div class="toolbar"><h1>Patterns</h1><span class="mute small">{{ rows|length }} of {{ known }} found in your sources{% if dicts %} &middot; {{ dicts|length }} grammar {{ 'dictionary' if dicts|length == 1 else 'dictionaries' }}{% endif %}</span><span class="grow"></span><a class="btn" href="/cards?kind=grammar&state=all">Grammar cards</a><a class="btn" href="/cards">Cards</a></div>
+{% if rows %}<section class="list">{% for g in rows %}
+<div class="lrow" style="grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 50px 110px;align-items:start;padding-top:10px;padding-bottom:10px">
+  <span><b class="ja" style="color:var(--fg)">{{ g.shown }}</b> <span class="tag">{{ g.register }}</span>{% if g.mine %}<span class="tag">yours</span>{% endif %}<span class="small mute" style="display:block">{{ g.text }}</span>{% if g.more %}<details class="small" style="margin-top:4px"><summary class="mute" style="cursor:pointer">{{ g.more|map(attribute='title')|unique|join(', ') }}</summary>{% for x in g.more[:6] %}<div style="margin-top:8px"><b class="ja">{{ x.head }}</b> <span class="mute">{{ x.title }}{% if x.tag %} &middot; {{ x.tag }}{% endif %}</span><div class="ja" style="white-space:pre-wrap;max-height:260px;overflow:auto;border-left:2px solid var(--line);padding-left:10px;margin-top:4px">{{ x.text }}</div></div>{% endfor %}</details>{% endif %}</span>
+  <span class="ja">{% for x in g.sentences %}<span style="display:block">{% for t, on in x.pieces %}{% if on %}<b>{{ t }}</b>{% else %}{{ t }}{% endif %}{% endfor %}</span>{% endfor %}</span>
+  <span class="pct" title="in {{ g.sources }} sources">{{ g.n }}&times;</span>
+  <span class="acts" style="text-align:right"><button class="tiny" style="white-space:nowrap" onclick="setPin('{{ g.id }}', {{ 'false' if g.pinned else 'true' }}, 0)">{{ 'Remove card' if g.pinned else 'Make a card' }}</button>{% if g.mine %}<button class="tiny" style="white-space:nowrap;margin-top:4px" onclick="unadopt('{{ g.id }}')">Off my list</button>{% endif %}</span>
+</div>{% endfor %}</section>
+{% else %}<div class="box mute">None of the listed patterns was found in your sources yet.</div>{% endif %}
+{% if dicts %}
+<div class="toolbar" style="margin-top:22px"><h1 style="font-size:17px">In your dictionaries, not on the list</h1><span class="mute small">headwords your sources use, counted as plain text</span></div>
+{% if candidates %}<section class="list">{% for g in candidates %}
+<div class="lrow" style="grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 50px 110px;align-items:start;padding-top:10px;padding-bottom:10px">
+  <span><b class="ja" style="color:var(--fg)">{{ g.head }}</b><span class="small mute" style="display:block">{{ g.title }}{% if g.tag %} &middot; {{ g.tag }}{% endif %}</span></span>
+  <span><span class="ja">{{ g.meaning }}</span><details class="small" style="margin-top:4px"><summary class="mute" style="cursor:pointer">the entry</summary><div class="ja" style="white-space:pre-wrap;max-height:260px;overflow:auto;border-left:2px solid var(--line);padding-left:10px;margin-top:4px">{{ g.text }}</div></details></span>
+  <span class="pct">{{ g.n }}&times;</span>
+  <span class="acts" style="text-align:right"><button class="tiny" style="white-space:nowrap" data-head="{{ g.head }}" data-title="{{ g.title }}" onclick="adopt(this.dataset.head, this.dataset.title)">Add to my list</button></span>
+</div>{% endfor %}</section>
+{% else %}<div class="box mute">Every headword your sources use is on the list already.</div>{% endif %}
+{% else %}<div class="box mute" style="margin-top:14px">With a grammar dictionary of your own (Settings, Dictionaries) each pattern also shows that dictionary's entry, and headwords the list lacks are offered here.</div>{% endif %}
+{% endblock %}

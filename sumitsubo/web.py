@@ -18,7 +18,7 @@ import segno
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import analyze, ankiminer, cards, config, contrast, db, dictdata, families, frequency, imports, ingest, memory, ndl, ocr, pages, pagebook, patterns, say
+from . import analyze, ankiminer, cards, config, contrast, db, dictdata, families, frequency, grammardict, imports, ingest, memory, ndl, ocr, pages, pagebook, patterns, say
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -420,7 +420,8 @@ def _card_counts(con) -> dict:
     by_kind = {r[0]: r[1] for r in con.execute("SELECT kind, COUNT(*) FROM cards GROUP BY kind")}
     return dict(learn=by_band.get("new", 0) + by_band.get("young", 0), new=by_band.get("new", 0), young=by_band.get("young", 0), mature=by_band.get("mature", 0),
                 suspended=con.execute("SELECT COUNT(*) FROM items WHERE status='ignored' AND id IN (SELECT item_id FROM marks)").fetchone()[0],
-                contrast=sum(contrast.counts(con).values()), phrases=len(patterns.phrases()), families=con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT block, shape FROM families)").fetchone()[0]) | by_kind
+                contrast=sum(contrast.counts(con).values()), phrases=len(patterns.phrases()),
+                patterns=con.execute("SELECT COUNT(DISTINCT pid) FROM hits WHERE kind='g'").fetchone()[0], families=con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT block, shape FROM families)").fetchone()[0]) | by_kind
 
 
 def _marked(con, mark: str, p: int) -> dict:
@@ -535,6 +536,31 @@ def grammar_pin(request: Request, pid: str, on: str = Form("1"), source: int = F
         if pid in patterns.grammar():
             patterns.pin(con, pid, on == "1", source or None)
             analyze.rebuild_cards(con)
+    return JSONResponse(dict(ok=True)) if request.headers.get("x-requested-with") else back(request)
+
+
+@app.get("/grammar", response_class=HTMLResponse)
+def grammar_page(request: Request):
+    """Library, Cards, Patterns: every grammar pattern your sources use, what your grammar
+    dictionaries say of each, and the headwords of those dictionaries that the list lacks."""
+    with db.session() as con:
+        if patterns.scan(con):
+            analyze.rebuild_cards(con)
+        return page(request, "grammar.html", rows=patterns.grammar_list(con, None, shown=2), candidates=grammardict.candidates(con, 150),
+                    dicts=[d["title"] for d in grammardict.loaded()], counts=_card_counts(con), known=len(patterns.grammar()))
+
+
+@app.post("/grammar/adopt")
+def grammar_adopt(request: Request, head: str = Form(...), title: str = Form(""), drop: str = Form("")):
+    """Put a headword of your dictionaries on your own list of patterns, or take a pattern off that list."""
+    with db.session() as con:
+        if drop:
+            patterns.pin(con, drop, False)
+            grammardict.drop(drop)
+        else:
+            grammardict.adopt(head, title or None)
+        patterns.scan(con)
+        analyze.rebuild_cards(con)
     return JSONResponse(dict(ok=True)) if request.headers.get("x-requested-with") else back(request)
 
 
@@ -931,7 +957,8 @@ async def inbox_act(request: Request):
 def settings(request: Request, note: str = "", tab: str = "general"):
     with db.session() as con:
         vals = {k: db.setting(con, k) for k in config.DEFAULTS}
-    info = dict(dicts=[], glossaries=[], freq=frequency.current(), am_version=None, dict_version="", ocr=ocr.status(), pairs=[], registers=True)
+    info = dict(dicts=[], glossaries=[], freq=frequency.current(), am_version=None, dict_version="", ocr=ocr.status(), pairs=[], registers=True,
+                grammar=[(d["title"], len(d["entries"])) for d in grammardict.loaded()])
     if dictdata.db_path().exists():
         dic, _ = engine()
         info["dicts"] = dic.dictionaries()
@@ -1147,6 +1174,22 @@ def settings_dictionary(upload: UploadFile = File(...)):
     n = dictdata.add_yomitan(_save_upload(upload, "downloads"))
     reset_engine()
     return RedirectResponse(f"/settings?note=Added a dictionary with {n} entries", status_code=303)
+
+
+@app.post("/settings/grammar")
+def settings_grammar(upload: UploadFile | None = File(None), remove: str = Form("")):
+    """Add a grammar dictionary in Yomitan format (a zip), or take one away. It stays in your data folder."""
+    if remove:
+        grammardict.remove(remove)
+        return RedirectResponse(f"/settings?tab=dictionaries&note=Removed {urllib.parse.quote(remove)}", status_code=303)
+    up = _save_upload(upload, "downloads")
+    try:
+        if up is None:
+            raise ValueError("choose a file first")
+        title, n = grammardict.add(up)
+    except (ValueError, OSError, KeyError) as e:
+        return RedirectResponse(f"/settings?tab=dictionaries&note=That file was not added: {urllib.parse.quote(str(e))}", status_code=303)
+    return RedirectResponse(f"/settings?tab=dictionaries&note=Added {urllib.parse.quote(title)}: {n} entries. See Library, Cards, Patterns.", status_code=303)
 
 
 @app.post("/settings/frequency")

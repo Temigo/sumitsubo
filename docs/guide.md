@@ -148,6 +148,26 @@ changes that: once a pattern has a name, you notice it.
   something else. A pattern with a gap (〜ば〜ほど, 〜だけでなく〜も) is found when its parts are a
   few words apart.
 
+### A grammar dictionary of your own
+
+The list's explanations are one line each. A grammar dictionary says much more, and knows patterns
+the list does not. Sumitsubo ships none, since they are other people's work, but it reads one you
+have, in the format made for Yomitan.
+
+- **Add it** under *Settings, Dictionaries, Grammar dictionaries* (the zip), or with
+  `sumitsubo grammar-dict FILE.zip`. A folder holding `index.json` and `term_bank_1.json` works too.
+  It is kept in your data folder and nowhere else. Several can be loaded.
+- **Each pattern then shows its entries**: on a source's Grammar tab and on *Library, Cards,
+  Patterns*, a line under the explanation names your dictionaries and opens what they say.
+- ***Patterns* also lists what the list lacks**: headwords of your dictionaries that your sources
+  use, the most used first, with the dictionary's line on what each means. *Add to my list* makes
+  one a pattern of your own: it is then found in every source, appears in their grammar lists
+  (on the reader too, after a sync), and can be made a card. *Off my list* takes it back.
+- **Your own list** is the file `grammar-custom.tsv` in your data folder, in the same columns as
+  the program's list, so a pattern can also be written or corrected there by hand.
+- A headword is matched as plain text, so a short one that is also an ordinary run of characters
+  (として, ている) is counted far too often. Headwords under three characters are not offered.
+
 ### Set phrases of talks
 
 A talk is held together by set phrases: for opening, for moving on, for pointing at a figure, for
@@ -575,6 +595,7 @@ sumitsubo add "https://www.youtube.com/watch?v=..." --tags "physics/detector, se
     sumitsubo talk 12 --date 2027-02-20            # source 12 is a talk you will give: its words first, and marked to say (--off)
     sumitsubo families                             # word families; families 率 for one block or word
     sumitsubo grammar 12                           # the grammar list of source 12 (--pin ID makes a card of a pattern, --unpin ID removes it)
+    sumitsubo grammar-dict dojg.zip                # a grammar dictionary of your own, in Yomitan format (--candidates, --adopt HEADWORD, --remove TITLE)
     sumitsubo phrases                              # set phrases of talks by job (--say ID marks one as needed, --off ID takes that back)
     sumitsubo contrast                             # list the contrast cards
     sumitsubo frequency                            # download the frequency list once, or: frequency FILE

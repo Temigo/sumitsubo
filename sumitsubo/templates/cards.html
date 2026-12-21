@@ -12,6 +12,7 @@
 {% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('produce', 'Say it'), ('grammar', 'Grammar')] %}{{ f(label, counts.get(val, 0), kind == val, '/cards?state=' ~ st ~ '&kind=' ~ val ~ keep) }}{% endfor %}
 {{ f('Contrast', counts.contrast, kind == 'contrast', '/cards?kind=contrast') }}
 {{ f('Families', counts.families, false, '/families') }}
+{{ f('Patterns', counts.patterns, false, '/grammar') }}
 {{ f('Phrases', counts.phrases, false, '/phrases') }}
 {% endblock %}
 {% block main %}

@@ -68,7 +68,7 @@ p.{{ p.n }} &middot; {% if p.status == 'ok' %}{{ p.conf|round|int }}/100, {{ p.l
 {% elif show == 'grammar' %}
   {% if grammar %}<section class="list">{% for g in grammar %}
   <div class="lrow" style="grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 50px 110px;align-items:start;padding-top:10px;padding-bottom:10px">
-    <span><b class="ja" style="color:var(--fg)">{{ g.shown }}</b> <span class="tag">{{ g.register }}</span><span class="small mute" style="display:block">{{ g.text }}</span></span>
+    <span><b class="ja" style="color:var(--fg)">{{ g.shown }}</b> <span class="tag">{{ g.register }}</span><span class="small mute" style="display:block">{{ g.text }}</span>{% if g.more %}<details class="small" style="margin-top:4px"><summary class="mute" style="cursor:pointer">{{ g.more|map(attribute='title')|unique|join(', ') }}</summary>{% for x in g.more[:6] %}<div style="margin-top:8px"><b class="ja">{{ x.head }}</b> <span class="mute">{{ x.title }}{% if x.tag %} &middot; {{ x.tag }}{% endif %}</span><div class="ja" style="white-space:pre-wrap;max-height:260px;overflow:auto;border-left:2px solid var(--line);padding-left:10px;margin-top:4px">{{ x.text }}</div></div>{% endfor %}</details>{% endif %}</span>
     <span class="ja">{% for x in g.sentences %}<span style="display:block">{% for t, on in x.pieces %}{% if on %}<b>{{ t }}</b>{% else %}{{ t }}{% endif %}{% endfor %}</span>{% endfor %}</span>
     <span class="pct">{{ g.n }}&times;</span>
     <span class="acts" style="text-align:right"><button class="tiny" style="white-space:nowrap" onclick="setPin('{{ g.id }}', {{ 'false' if g.pinned else 'true' }}, {{ s.id }})">{{ 'Remove card' if g.pinned else 'Make a card' }}</button></span>

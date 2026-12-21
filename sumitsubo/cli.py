@@ -1,9 +1,9 @@
-"""Command line: profile, setup, serve, paper, deck, sync, card-setup, add, status, score, export-anki, pack, glossary, pairs, priority, say, talk, families, grammar, phrases, contrast, frequency, import, level."""
+"""Command line: profile, setup, serve, paper, deck, sync, card-setup, add, status, score, export-anki, pack, glossary, pairs, priority, say, talk, families, grammar, grammar-dict, phrases, contrast, frequency, import, level."""
 import argparse
 import json
 from pathlib import Path
 
-from . import analyze, cards, config, db, dictdata, families, frequency, imports, ingest, memory, patterns, say
+from . import analyze, cards, config, db, dictdata, families, frequency, grammardict, imports, ingest, memory, patterns, say
 
 
 def _engine():
@@ -90,6 +90,11 @@ def main(argv=None):
     s = sub.add_parser("grammar", help="the grammar list of a source: the patterns it uses, how often, with a sentence of its own")
     s.add_argument("source", type=int), s.add_argument("--pin", metavar="ID", action="append", default=[], help="make this pattern a card")
     s.add_argument("--unpin", metavar="ID", action="append", default=[], help="take its card away")
+    s = sub.add_parser("grammar-dict", help="add a grammar dictionary of your own in Yomitan format (a zip, or its folder); without a file, list them")
+    s.add_argument("path", nargs="?"), s.add_argument("--remove", metavar="TITLE", help="take a dictionary away")
+    s.add_argument("--candidates", action="store_true", help="headwords of your dictionaries that the list of patterns lacks and your sources use")
+    s.add_argument("--adopt", metavar="HEADWORD", action="append", default=[], help="add such a headword to your own list of patterns")
+    s.add_argument("--drop", metavar="ID", action="append", default=[], help="take a pattern off your own list")
     s = sub.add_parser("phrases", help="the set phrases of talks by the job each does, and how often your sources use them")
     s.add_argument("--say", metavar="ID", action="append", default=[], help="mark this phrase as one you need to say")
     s.add_argument("--off", metavar="ID", action="append", default=[], help="take the mark back")
@@ -357,6 +362,35 @@ def main(argv=None):
                 for x in g["sentences"]:
                     print(f"{'':26}" + "".join(f"[{t}]" if on else t for t, on in x["pieces"]))
             print(f"{len(rows)} patterns." if rows else "None of the listed patterns was found in this source.")
+    elif a.cmd == "grammar-dict":
+        if a.path:
+            try:
+                title, n = grammardict.add(a.path)
+            except (ValueError, OSError) as e:
+                raise SystemExit(f"{a.path}: {e}") from None
+            print(f"Added {title}: {n} entries.")
+        if a.remove:
+            print(f"Removed {a.remove}." if grammardict.remove(a.remove) else f"There is no grammar dictionary called {a.remove}.")
+        with db.session() as con:
+            for head in a.adopt:
+                pid = grammardict.adopt(head)
+                print(f"{head}: on your list as {pid}." if pid else f"{head}: not a headword of your grammar dictionaries.")
+            for pid in a.drop:
+                patterns.pin(con, pid, False)
+                print(f"{pid}: off your list." if grammardict.drop(pid) else f"{pid}: not on your list.")
+            if a.adopt or a.drop:
+                patterns.scan(con)
+                analyze.rebuild_cards(con)
+            linked = grammardict.links()
+            for d in grammardict.loaded():
+                print(f"{d['title']}: {len(d['entries'])} entries" + (f" ({d['revision']})" if d["revision"] else ""))
+            if not grammardict.loaded():
+                print("No grammar dictionary yet. Add one made for Yomitan: sumitsubo grammar-dict FILE.zip")
+            else:
+                print(f"{len(linked)} of the {len(patterns.grammar())} patterns on the list have an entry in them.")
+            if a.candidates:
+                for e in grammardict.candidates(con, 60):
+                    print(f"  {e['head']:16} {e['n']:5}x  {e['meaning'][:70]}   [{e['title']}]")
     elif a.cmd == "phrases":
         with db.session() as con:
             analyze.rebuild_cards(con) if patterns.scan(con) else None

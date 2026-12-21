@@ -113,6 +113,7 @@ Picture-book PDFs are sent to the reader in [Matcha Reader](https://github.com/e
 Word frequency data from [Jiten](https://jiten.moe) (CC BY-SA 4.0), downloaded once and kept as a local file.
 Memory model: FSRS through [py-fsrs](https://github.com/open-spaced-repetition/py-fsrs) (MIT).
 Look-alike kanji: the similar-kanji list by siikamiika (MIT), see `sumitsubo/data/README.md`.
+Grammar dictionaries are not included: one you have in Yomitan format is read from your own copy and kept in your data folder.
 Grammar patterns and talk phrases: two lists written for Sumitsubo, `sumitsubo/data/grammar.tsv` and `phrases.tsv`, under the program's licence.
 The name is the carpenter's ink pot that snaps a straight line onto timber to show where to cut.
 Page photos are read by [NDLOCR-Lite](https://github.com/ndl-lab/ndlocr-lite) (National Diet
