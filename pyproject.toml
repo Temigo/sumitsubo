@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sumitsubo"
-version = "0.18.0"
+version = "0.18.1"
 description = "Turn Japanese talks, papers and books into word, listening and kanji-in-context cards, with a difficulty score for each source"
 readme = "README.md"
 requires-python = ">=3.11"

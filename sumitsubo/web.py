@@ -29,6 +29,7 @@ async def lifespan(_app):
                      and not con.execute("SELECT 1 FROM card_sentences LIMIT 1").fetchone()):   # or before sentence pools (0.2.1)
             analyze.rebuild_cards(con)
             ingest.cut_clips(con)
+        patterns.scan(con)          # grammar patterns and set phrases: sources not yet looked through (all of them, after an update of the lists)
         if db.setting(con, "spaces_checked") != "1":          # text from some PDFs, read before 0.4.2
             ingest.requeue_spaced(con)
             db.set_setting(con, "spaces_checked", "1")
@@ -376,6 +377,8 @@ def source(request: Request, sid: int, kind: str = "", show: str = "cards", all:
             stack, known = stack[start:start + PER_PAGE], known[start:start + PER_PAGE]
         known = [dict(w) | dict(m=memory.describe(w)) for w in known]
         unv = con.execute("SELECT form, n FROM unverified WHERE source_id=? ORDER BY n DESC", (sid,)).fetchall()
+        if not con.execute("SELECT 1 FROM hits_done WHERE source_id=?", (sid,)).fetchone():
+            patterns.scan(con)      # a source nothing has looked through yet
         grammar = patterns.grammar_list(con, sid) if show == "grammar" else []
         tabs = dict(cards=sum(counts.values()), text=s["n_sentences"] or 0, unknown=len(unv),
                     grammar=con.execute("SELECT COUNT(DISTINCT pid) FROM hits WHERE kind='g' AND source_id=?", (sid,)).fetchone()[0],

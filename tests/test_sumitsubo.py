@@ -2433,6 +2433,7 @@ def test_grammar_dictionary_of_your_own(eng, tmp_path):
     """A grammar dictionary in Yomitan format, as a folder or a zip: its entries stand beside the
     patterns of the list, and a headword the list lacks can be put on a list of your own."""
     import json
+    import re
     import zipfile
 
     from sumitsubo import grammardict, patterns
@@ -2496,7 +2497,15 @@ def test_grammar_dictionary_of_your_own(eng, tmp_path):
     from fastapi.testclient import TestClient
 
     from sumitsubo import web
+    with db.session() as con:                                # as a library is just after an update: nothing looked through yet
+        con.execute("DELETE FROM hits")
+        con.execute("DELETE FROM hits_done")
     with TestClient(web.app) as c:
+        assert re.search(r"Grammar [1-9]", c.get(f"/source/{sid}").text)      # starting the program looks through the sources
+        with db.session() as con:
+            con.execute("DELETE FROM hits_done WHERE source_id=?", (sid,))
+            con.execute("DELETE FROM hits WHERE source_id=?", (sid,))
+        assert "〜ものの" in c.get(f"/source/{sid}?show=grammar").text         # and so does opening a source that was missed
         page = c.get("/grammar").text
         assert "〜や否や" in page and "Off my list" in page and "試験文法辞典" in page
         assert "試験文法辞典" in c.get(f"/source/{sid}?show=grammar").text and "試験文法辞典: 4 entries" in c.get("/settings?tab=dictionaries").text
