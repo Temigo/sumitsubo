@@ -8,7 +8,8 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
     sources.tsv   one line per source: id, priority, title, what the device needs for "readable",
                   then its tags (separated by \x1f) and its series
     cards.tsv     one line per card, tab-separated columns:
-                  0 id  1 kind (W word, K kanji, C collocation, X contrast, L listening, P say it)  2 item  3 rank
+                  0 id  1 kind (W word, K kanji, C collocation, X contrast, L listening, P say it,
+                  G grammar pattern)  2 item  3 rank
                   4 first source  5 starting memory state "stability,difficulty,last day,due day" (empty: new)
                   6 occurrences "source:count,..."  7 head (word, kanji, collocation; X: the kind of contrast)
                   8 reading (X: member item ids)  9 a list, items separated by \x1f (W, C, L, P: sentences
@@ -26,6 +27,10 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
                   for another day when its word's reading card is due, which it must have seen by
                   then), and contrast cards last. A reader from before 0.16 leaves P cards out.
 
+    grammar/N.tsv the grammar list of source N, the most used pattern first, one a line: the pattern
+                  as shown, how many times the source uses it, its register, its explanation, and up
+                  to two of the source's sentences (separated by \x1f, the pattern between \x01 and
+                  \x02). A source without patterns has no file.
     lists.tsv     the word lists the reader's Dictionary can save a looked-up word to, one name a line
     index.bin     what the device needs to schedule, a fixed 40 bytes per card in the order of cards.tsv,
                   so that it never reads cards.tsv to find out what is due (see write_index)
@@ -43,11 +48,11 @@ import json
 import time
 from pathlib import Path
 
-from . import analyze, cards, config, contrast, db, families, memory, say
+from . import analyze, cards, config, contrast, db, families, memory, patterns, say
 
 FORMAT = 3            # 2: index.bin and occ.bin (the device no longer holds every card in memory)
 #                       3: the index carries where each card stands now and the order of new cards; tags and series; retention
-KIND = dict(word="W", kanji="K", colloc="C", listen="L", produce="P")
+KIND = dict(word="W", kanji="K", colloc="C", listen="L", produce="P", grammar="G")
 T0, T1, R0, R1, R2, SEP = "\x01", "\x02", "\x03", "\x04", "\x05", "\x1f"
 
 
@@ -108,7 +113,11 @@ def _sentence(con, s: dict, item_id: int) -> str:
             if r["surface"] in text and R0 not in text.split(r["surface"])[0][-1:]:
                 text = text.replace(r["surface"], f"{R0}{r['surface']}{R1}{r['reading']}{R2}", 1)
         return text
-    text = f"{ruby(_clean(before))}{T0}{_clean(target)}{T1}{ruby(_clean(after))}" if target else ruby(_clean(s["text"]))
+    if target and s.get("chunks") and len(s["chunks"]) > 1:      # a pattern with a gap: only its fixed parts are marked
+        inner = "".join((T0 + _clean(t) + T1) if on else _clean(t) for t, on in patterns.pieces(target, s["chunks"]))
+        text = f"{ruby(_clean(before))}{inner}{ruby(_clean(after))}"
+    else:
+        text = f"{ruby(_clean(before))}{T0}{_clean(target)}{T1}{ruby(_clean(after))}" if target else ruby(_clean(s["text"]))
     return f"{s['source_id']}~{_clean(s['location']).replace('~', '-')}~{text}"
 
 
@@ -227,6 +236,33 @@ def _occ(con, item_ids) -> str:
     ids = list(item_ids)
     rows = con.execute(f"SELECT source_id, SUM(n) FROM occ WHERE item_id IN ({','.join('?' * len(ids))}) GROUP BY source_id", ids).fetchall() if ids else []
     return ",".join(f"{r[0]}:{r[1]}" for r in rows)
+
+
+def _found(con, item_id: int) -> str:
+    """The same for a grammar pattern or a set phrase, which are counted in `hits`."""
+    rows = con.execute("""SELECT h.source_id, SUM(h.n) FROM hits h JOIN items i ON i.key=h.pid AND i.kind=CASE h.kind WHEN 'g' THEN 'grammar' ELSE 'phrase' END
+                          WHERE i.id=? GROUP BY h.source_id""", (item_id,)).fetchall()
+    return ",".join(f"{r[0]}:{r[1]}" for r in rows)
+
+
+def write_grammar(con, root: Path) -> int:
+    """The grammar list of each source, for the reader (deck/grammar/N.tsv). Returns how many sources have one."""
+    folder = root / "grammar"
+    folder.mkdir(parents=True, exist_ok=True)
+    kept = set()
+    for s in con.execute("SELECT id FROM sources WHERE status='done' ORDER BY id").fetchall():
+        rows = patterns.grammar_list(con, s["id"], shown=2)
+        if not rows:
+            continue
+        kept.add(f"{s['id']}.tsv")
+        with open(folder / f"{s['id']}.tsv", "w", encoding="utf-8", newline="\n") as f:
+            for r in rows:
+                sents = SEP.join("".join((T0 + _clean(t) + T1) if on else _clean(t) for t, on in x["pieces"]) for x in r["sentences"] if len(x["text"]) <= 160)
+                f.write("\t".join((_clean(r["shown"]), str(r["n"]), r["register"], _clean(r["text"]), sents)) + "\n")
+    for old in folder.glob("*.tsv"):
+        if old.name not in kept:
+            old.unlink()
+    return len(kept)
 
 
 BIG_EM = 88          # pixels: the size of the word at the top of a kanji card on the reader
@@ -646,7 +682,7 @@ def check_owner(con, deck_ini: str | None, force: bool = False) -> None:
                            "its reviews will then count for this profile.")
 
 
-KIND_CODE = dict(W=0, K=1, C=2, X=3, L=4, P=5)     # as enum Kind in lib/Sumitsubo/Deck.h
+KIND_CODE = dict(W=0, K=1, C=2, X=3, L=4, P=5, G=6)     # as enum Kind in lib/Sumitsubo/Deck.h
 
 
 def write_index(root: Path, index: list, states: dict | None = None, state_lines: int = 0) -> None:
@@ -765,10 +801,16 @@ def write(con, dest: Path | None = None) -> Path:
                 with_card.add(v["item_id"]) if k == "W" else None
                 line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [v["item_id"]]),
                      v["lemma"], v["reading"], sents, v["gloss"], v["register"] or "", first, about(v["lemma"], v["reading"], v["item_id"]))
+            elif k == "P" and v["phrase"]:                         # a set phrase: asked with its job, answered by any phrase that does it
+                line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _found(con, v["item_id"]),
+                     v["lemma"], "", sents, v["gloss"], cards.also_text(v), "s", "set phrase")
             elif k == "P":
                 line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [v["item_id"]]),
-                     v["lemma"], v["reading"], sents, v["gloss"], "、".join(f"{w}【{r}】" for w, r in v["also"]), "s",
+                     v["lemma"], v["reading"], sents, v["gloss"], cards.also_text(v), "s",
                      about(v["lemma"], v["reading"], v["item_id"]))
+            elif k == "G":                                         # a pinned grammar pattern: its register stands where a word's class does
+                line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _found(con, v["item_id"]),
+                     v["lemma"], "", sents, v["gloss"], "", "", v["register"] or "")
             elif k == "C":
                 with_card.add(v["item_id"])
                 line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [v["item_id"]]),
@@ -827,6 +869,7 @@ def write(con, dest: Path | None = None) -> Path:
             rec[10] = after
     write_index(root, index, states, state_lines)
     (root / "lists.tsv").write_text("".join(n + "\n" for n in lookup_lists(con)), encoding="utf-8")
+    write_grammar(con, root)
     write_reader_link(con, root)
     write_big(con, root, large)
     (root / "deck.ini").write_text("\n".join(f"{k}={v}" for k, v in dict(

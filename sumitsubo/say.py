@@ -20,9 +20,9 @@ import datetime as dt
 import math
 import re
 
-from . import db, memory
+from . import db, memory, patterns
 
-SHORTEST = 8          # characters a sentence must keep once the word is taken out, to be worth reading
+SHORTEST = 8          # characters a sentence must keep once the word is taken out, to be worth reading (4 around a gap)
 
 
 def cap(con) -> int:
@@ -75,12 +75,19 @@ def sync_talks(con) -> int:
     live = {r["id"] for r in talks(con)}
     for r in con.execute("SELECT item_id, origin FROM say WHERE origin LIKE 'talk:%' AND off=0").fetchall():
         sid = int(r["origin"][5:]) if r["origin"][5:].isdigit() else 0
-        if sid not in live or not con.execute("SELECT 1 FROM occ WHERE item_id=? AND source_id=?", (r["item_id"], sid)).fetchone():
+        there = con.execute("""SELECT 1 FROM occ WHERE item_id=? AND source_id=? UNION ALL
+                               SELECT 1 FROM hits h JOIN items i ON i.kind='phrase' AND i.key=h.pid WHERE i.id=? AND h.kind='p' AND h.source_id=?""",
+                            (r["item_id"], sid, r["item_id"], sid)).fetchone()
+        if sid not in live or not there:
             con.execute("DELETE FROM say WHERE item_id=?", (r["item_id"],))      # the talk is no longer one, or no longer has the word
     n = 0
     for sid in sorted(live):
         for item_id in talk_items(con, sid):
             n += con.execute("INSERT OR IGNORE INTO say(item_id, ts, origin, off) VALUES(?,?,?,0)", (item_id, db.now(), f"talk:{sid}")).rowcount
+        for r in con.execute("SELECT DISTINCT pid FROM hits WHERE kind='p' AND source_id=?", (sid,)).fetchall():    # and its set phrases
+            item_id = patterns.phrase_item(con, r["pid"])
+            if item_id:
+                n += con.execute("INSERT OR IGNORE INTO say(item_id, ts, origin, off) VALUES(?,?,?,0)", (item_id, db.now(), f"talk:{sid}")).rowcount
     return n
 
 
@@ -96,7 +103,9 @@ def in_talks(con) -> dict:
     """Per word that a talk you will give contains: (the talk's day or a far one, minus how often it is said there)."""
     out: dict = {}
     for t in talks(con):
-        for r in con.execute("SELECT item_id, SUM(n) FROM occ WHERE source_id=? GROUP BY item_id", (t["id"],)):
+        for r in con.execute("""SELECT item_id, SUM(n) FROM occ WHERE source_id=? GROUP BY item_id UNION ALL
+                                SELECT i.id, SUM(h.n) FROM hits h JOIN items i ON i.kind='phrase' AND i.key=h.pid
+                                WHERE h.kind='p' AND h.source_id=? GROUP BY i.id""", (t["id"], t["id"])):
             key = (t["talk_date"] or "9999", -r[1])
             if r[0] not in out or key < out[r[0]]:
                 out[r[0]] = key
@@ -111,10 +120,12 @@ def figures(con, source_id: int, today: dt.date | None = None) -> dict | None:
     if not s or not s["talk"]:
         return None
     now, total, can, words, started, mature = db.now(), 0, 0.0, 0, 0, 0
-    for r in con.execute("""SELECT SUM(o.n) AS n, m.state, m.stability, m.last_review FROM occ o
+    for r in con.execute("""SELECT SUM(o.n) AS n, m.state, m.stability, m.last_review FROM
+                              (SELECT item_id, n FROM occ WHERE source_id=? UNION ALL
+                               SELECT i.id, h.n FROM hits h JOIN items i ON i.kind='phrase' AND i.key=h.pid WHERE h.kind='p' AND h.source_id=?) o
                             JOIN say s ON s.item_id=o.item_id AND s.off=0 JOIN items i ON i.id=o.item_id AND i.band<>'suspended'
                             LEFT JOIN memory m ON m.item_id=o.item_id AND m.skill='produce'
-                            WHERE o.source_id=? GROUP BY o.item_id""", (source_id,)):
+                            GROUP BY o.item_id""", (source_id, source_id)):
         words += 1
         total += r["n"]
         if r["state"]:
@@ -134,7 +145,9 @@ def usable(c: dict, lemma: str) -> bool:
     """Can this sentence carry a production card? Not when the word is in it twice (the second gives
     the first away), and not when too little is left to read once the word is taken out."""
     form = c.get("surface") or lemma
-    return not c["bare"] and (c.get("n") or 1) == 1 and c["text"].count(form) == 1 and len(c["text"]) - len(form) >= SHORTEST
+    hidden = c.get("hidden") or len(form)           # a phrase with a gap hides only its fixed parts,
+    least = 4 if c.get("gapped") else SHORTEST      # and what stands in the gap is the best of clues
+    return not c["bare"] and (c.get("n") or 1) == 1 and c["text"].count(form) == 1 and len(c["text"]) - hidden >= least
 
 
 def prompt(gloss: str | None) -> str:

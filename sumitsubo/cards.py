@@ -6,9 +6,9 @@ import shutil
 import zlib
 from pathlib import Path
 
-from . import analyze, config, contrast, db, memory, say
+from . import analyze, config, contrast, db, memory, patterns, say
 
-KIND_LABEL = {"word": "Word", "listen": "Listening", "kanji": "Kanji", "colloc": "Collocation", "produce": "Say it"}
+KIND_LABEL = {"word": "Word", "listen": "Listening", "kanji": "Kanji", "colloc": "Collocation", "produce": "Say it", "grammar": "Grammar"}
 OWN_SKILL = ("listen", "produce")     # card kinds scheduled apart from reading the word
 BLANK = "＿＿"
 
@@ -71,9 +71,15 @@ def view(con, card, also=None) -> dict:
         v["band"] = memory.band(m["state"], m["stability"]) if m else "new"
     if card["kind"] == "produce":              # the front asks with the meaning; the back also names what else would answer it
         v["prompt"] = say.prompt(it["gloss"])
-        v["also"] = (also or say.alternatives(con))(it["id"], it["gloss"])
+        if it["kind"] == "phrase":             # other phrases that do the same job, with no reading to give
+            v["also"] = [(shown, "") for shown in patterns.variants(con, it["key"])[:3]]
+        else:
+            v["also"] = (also or say.alternatives(con))(it["id"], it["gloss"])
+    v["phrase"] = it["kind"] == "phrase"
     v["said"] = card["kind"] in ("word", "produce") and bool(con.execute("SELECT 1 FROM say WHERE item_id=? AND off=0", (it["id"],)).fetchone())
     v["sentences"] = []                       # the pool, main sentence first
+    # A grammar pattern or a set phrase is found by its expression, not as a word: where it is in each sentence is in `hits`.
+    spans = patterns.spans(con, patterns.G if it["kind"] == "grammar" else patterns.P, it["key"]) if it["kind"] in ("grammar", "phrase") else None
     if card["kind"] != "kanji":
         for s in con.execute("""SELECT s.*, src.title, o.surface FROM card_sentences cs JOIN sentences s ON s.id=cs.sentence_id
                                 LEFT JOIN sources src ON src.id=s.source_id LEFT JOIN occ o ON o.sentence_id=s.id AND o.item_id=?
@@ -81,8 +87,13 @@ def view(con, card, also=None) -> dict:
             parts = _hide_verb(s["text"], co["noun"], co["particle"], co["verb"], s["surface"]) if co else _mark(s["text"], it["lemma"], s["surface"])
             if co and co["particle"] != "を" and parts[0].endswith(co["particle"]):       # に, が, と, で are part of what must be recalled
                 parts = (parts[0][:-len(co["particle"])], co["particle"] + parts[1], parts[2])
+            chunks = None
+            if spans is not None:
+                a, b, chunks = spans.get(s["id"], (0, 0, []))
+                parts = (s["text"][:a], s["text"][a:b], s["text"][b:]) if b > a else (s["text"], "", "")
             v["sentences"].append(dict(id=s["id"], text=s["text"], parts=parts, clip=s["clip"], register=s["register"],
-                                       location=s["location"] or "", source_id=s["source_id"], source=s["title"] or ""))
+                                       location=s["location"] or "", source_id=s["source_id"], source=s["title"] or "",
+                                       chunks=chunks))    # chunks: the fixed parts within parts[1], for a pattern with a gap
     if v["sentences"]:
         s = v["sentences"][0]
         v.update(sentence=s["text"], parts=s["parts"], clip=s["clip"], location=s["location"], sentence_id=s["id"])
@@ -129,6 +140,11 @@ def listing(con, source_id: int | None = None, kind: str | None = None, tag: str
 
 
 # ---- plain text faces (used by the pack, and as a base for Anki) -----------------------------------
+def also_text(v: dict) -> str:
+    """The other answers of a "say it" card, as one line: 成果【せいか】、結論【けつろん】."""
+    return "、".join(w + (f"【{r}】" if r else "") for w, r in v.get("also") or [])
+
+
 def faces(v: dict) -> tuple[str, str]:
     if v["kind"] == "word":
         return v["sentence"], f"{v['lemma']}【{v['reading']}】\n{v['gloss']}"
@@ -136,8 +152,11 @@ def faces(v: dict) -> tuple[str, str]:
         return "🔊", f"{v['sentence']}\n{v['lemma']}【{v['reading']}】 {v['gloss']}"
     if v["kind"] == "produce":                 # the word is hidden and its meaning given: say it
         a, _, c = v["parts"]
-        also = "\nAlso: " + "、".join(f"{w}【{r}】" for w, r in v["also"]) if v["also"] else ""
-        return (f"{a}{BLANK}{c}\n" if v["sentence"] else "") + v["prompt"], f"{v['lemma']}【{v['reading']}】\n{v['sentence']}\n{v['gloss']}{also}".replace("\n\n", "\n")
+        also = "\nAlso: " + also_text(v) if v["also"] else ""
+        head = v["lemma"] + (f"【{v['reading']}】" if v["reading"] else "")
+        return (f"{a}{BLANK}{c}\n" if v["sentence"] else "") + v["prompt"], f"{head}\n{v['sentence']}\n{v['gloss']}{also}".replace("\n\n", "\n")
+    if v["kind"] == "grammar":                 # the pattern in a sentence: what does it say?
+        return v["sentence"], f"{v['lemma']}\n{v['gloss']}"
     if v["kind"] == "colloc":                  # the verb is hidden: which one goes with this noun?
         a, _, c = v["parts"]
         return f"{a}{BLANK}{c}", f"{v['sentence']}\n{v['lemma']}【{v['reading']}】\n{v['gloss']}"
@@ -306,10 +325,10 @@ def export_anki(con, dest: Path, source_ids=None, tags=None, kinds=None, deck: s
             sent = f"{e(a)}<b>{e(b)}</b>{e(c)}" if b else e(v["sentence"])
             if v["kind"] == "produce":
                 note = genanki.Note(say_m, [e(v["lemma"]), e(v["reading"]), e(v["prompt"]), f"{e(a)}{BLANK}{e(c)}" if b else "", sent, e(v["gloss"]),
-                                            "、".join(f"{e(w)}【{e(r)}】" for w, r in v["also"]), audio, e(v["source"])])
+                                            e(also_text(v)), audio, e(v["source"])])
             elif v["kind"] == "colloc":
                 note = genanki.Note(colloc_m, [e(v["lemma"]), e(v["reading"]), f"{e(a)}{BLANK}{e(c)}", sent, e(v["gloss"]), audio, e(v["source"])])
-            elif v["kind"] == "word":
+            elif v["kind"] in ("word", "grammar"):     # a grammar pattern is shown like a word: marked in its sentence, explained on the back
                 note = genanki.Note(word_m, [e(v["lemma"]), e(v["reading"]), sent, e(v["gloss"]), audio, e(v["source"])])
             elif v["kind"] == "listen":
                 if not audio:

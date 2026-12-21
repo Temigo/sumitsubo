@@ -1,0 +1,204 @@
+# Patterns of written and formally spoken Japanese, for the grammar list of a source (patterns.py).
+# Written for Sumitsubo; the explanations are our own. GPL-3.0-or-later, like the program.
+#
+# Columns, tab-separated: id, pattern as shown, regular expression, register, explanation, example.
+#   - The expression is searched in each sentence. Its groups, when it has any, are the fixed parts
+#     of a pattern with a gap (ば ... ほど); they are what is marked. Without groups the whole match is.
+#   - Register: written (papers, reports), formal (writing and careful speech), spoken (talks,
+#     seminars), keigo (honorific and humble forms), neutral.
+#   - The example must match its own expression: the tests check every line.
+#   - VE in an expression stands for the polite endings します, いたします, させていただきます ...
+#
+# --- compound particles: scope, means, basis
+nioite	〜において / 〜における	において|における|に於いて	written	in, at (a place, time or field): the written で	本研究において新しい手法を提案する。
+nikanshite	〜に関して / 〜に関する	に関して|に関する|に関し、|に関しまして	formal	concerning, about: more formal than について	この点に関しては後で述べる。
+nitaishite	〜に対して / 〜に対する	(?<!の)(?:に対して|に対する|に対し、|に対しまして)	formal	towards, against, per; also "in contrast to"	入力に対する応答を調べた。
+niyotte	〜によって / 〜により / 〜による	(?<!こと)(?:によって|により(?!ます)|による(?!と)|によりまして)	formal	by means of, because of, depending on; marks the agent of a passive	この方法によって精度が向上した。
+niyoreba	〜によれば / 〜によると	によれば|によると|によりますと	formal	according to (a source)	先行研究によれば、この値は一定である。
+nimotozuite	〜に基づいて / 〜に基づく	に基づ(?:いて|き|く|いた)|にもとづ(?:いて|き|く|いた)	formal	based on	観測データに基づいてモデルを作成した。
+nioujite	〜に応じて / 〜に応じた	に応じ(?:て|た|、)	formal	in accordance with, depending on	距離に応じて強度が変化する。
+nitomonatte	〜に伴って / 〜に伴い / 〜に伴う	に伴(?:って|い|う|いまして)|にともな(?:って|い|う)	written	along with, as a consequence of	温度の上昇に伴い、圧力も増加する。
+nishitagatte	〜に従って / 〜に従い	に従(?:って|い、)|にしたが(?:って|い、)	formal	in accordance with; as (one thing changes, so does another)	高度が上がるに従って気温は下がる。
+nitsurete	〜につれて / 〜につれ	につれて|につれ、	neutral	as (something progresses, something else changes with it)	時間が経つにつれて誤差が大きくなる。
+totomoni	〜とともに	とともに|と共に	formal	together with; at the same time as, as	時間とともに信号が弱くなる。
+niwatatte	〜にわたって / 〜にわたる	にわた(?:って|り|る)|に渡(?:って|り、|る)	formal	over, throughout (a span of time or space)	十年間にわたって観測を続けた。
+wotsuujite	〜を通じて / 〜を通して	を通じて|を通して|を通じ、	formal	through, by way of; throughout	実験を通じて有効性を確認した。
+womotoni	〜をもとに / 〜を基に	を(?:もと|基|元)に(?:して)?(?!戻)	formal	on the basis of, using as material	この結果をもとに改良を行った。
+womochiite	〜を用いて / 〜を用いた	を用い(?:て|た|る|、|ます|ました)	written	using: the written を使って	レーダーを用いて降水を観測する。
+wochuushinni	〜を中心に / 〜を中心として	を中心(?:に|として|とした|とする)	formal	centred on, mainly	関東地方を中心に観測を行った。
+wohajime	〜をはじめ / 〜をはじめとする	を(?:はじめ|始め)(?:として|とする|とした)|をはじめ、	formal	starting with, including (the first of several examples)	日本をはじめとする各国で利用されている。
+wofumaete	〜を踏まえて / 〜を踏まえ	を踏まえ(?:て|、|た|まして)|をふまえ(?:て|、|た)	formal	taking into account, building on	前回の結果を踏まえて方針を決めた。
+womegutte	〜をめぐって / 〜をめぐる	を(?:めぐ|巡)(?:って|る|り、)	written	concerning (a matter under dispute or discussion)	この解釈をめぐって議論が続いている。
+nikuwaete	〜に加えて / 〜に加え	に加え(?:て|、|まして)	formal	in addition to	雨量に加えて風速も測定した。
+nikurabete	〜に比べて / 〜と比べて / 〜と比較して	(?:に|と)(?:比べ|くらべ)(?:て|ると|、|ますと)|と比較(?:して|すると|し、|しますと)	neutral	compared with	従来の方法に比べて計算が速い。
+nihanshite	〜に反して / 〜に反し	に反し(?:て|、)|に反する	written	contrary to	予想に反して値は減少した。
+nikakawarazu	〜にかかわらず	(?<!も)に(?:かかわ|関わ|拘)らず	formal	regardless of	天候にかかわらず観測できる。
+nimokakawarazu	〜にもかかわらず	にも(?:かかわ|関わ|拘)らず	formal	in spite of, although	条件が同じであるにもかかわらず結果が異なった。
+wotowazu	〜を問わず	を問わず	formal	irrespective of	昼夜を問わず測定が可能である。
+nikagirazu	〜に限らず	に限らず	formal	not limited to, not only	この問題は日本に限らず世界中で見られる。
+nikagitte	〜に限って / 〜に限り	に限(?:って|り、|っては)	formal	only in the case of	晴天の場合に限って使用できる。
+nitotte	〜にとって	にとって|にとりまして	neutral	for, from the standpoint of	利用者にとって使いやすい設計である。
+nisaishite	〜に際して / 〜に際し	に際し(?:て|、|まして)	formal	on the occasion of, when doing	実験の開始に際して装置を点検した。
+niatatte	〜にあたって / 〜にあたり	に(?:あた|当た)(?:って(?:は|、|も)|り、|りまして)|にあたって	formal	on the occasion of, in preparing to do	発表にあたり、関係者に感謝する。
+nisakidatte	〜に先立って / 〜に先立ち	に先立(?:って|ち、|ちまして|つ)	formal	prior to, ahead of	本実験に先立って予備実験を行った。
+nisotte	〜に沿って / 〜に沿った	に沿(?:って|った|い、)	neutral	along, in line with	計画に沿って作業を進める。
+nomotode	〜のもとで / 〜の下で	の(?:もと|下)で(?!す)|のもとに	formal	under (a condition, an assumption, someone's supervision)	一定の条件のもとで実験を行った。
+uede	〜上で / 〜うえで	(?<=[のたるう])(?:上|うえ)で(?:は|の|も)?(?!き|す|あ)	formal	after doing; in (the course of) doing; in terms of	データを確認した上で解析を行う。
+ijouwa	〜以上（は）	(?<=[るたいだ])以上(?:は|、)	formal	now that, since (and so the consequence must follow)	測定する以上は、誤差を評価しなければならない。
+karaniwa	〜からには	からには	neutral	now that, since (a commitment follows)	公開するからには、正確でなければならない。
+kotokara	〜ことから	ことから(?!始|は)	formal	from the fact that, because	値が一致することから、手法は妥当と言える。
+kotoniyori	〜ことにより / 〜ことによって	ことにより|ことによって	formal	by doing	平均を取ることにより雑音を減らす。
+kotode	〜ことで	(?<!という)ことで(?=、|[一-龯ぁ-ん])(?!す|は|あ|し|も)	neutral	by doing, as a result of doing	条件を変えることで違いが明らかになる。
+tame	〜ため（に）	(?<!その)(?<=[るたいのな])ため(?:に|、|の|である|です|だ|でした)	neutral	because of; in order to	精度を上げるために観測点を増やした。
+niyorazu	〜によらず	によらず	written	regardless of, independently of	この関係は温度によらず成り立つ。
+wonozoite	〜を除いて / 〜を除き	を除(?:いて|き、|く|けば|いた|きまして)	formal	except for, excluding	一部を除いて結果は一致した。
+# --- adding, limiting, contrasting
+nomi	〜のみ	(?<=[一-龯ァ-ヶーa-zA-Z0-9])のみ(?!な|ら|込|こ|ま|も|で(?:す|あ))|(?<=[一-龯ァ-ヶー])のみで(?:ある|す)	written	only: the written だけ	この条件のみを変更した。
+nominarazu	〜のみならず	のみならず	written	not only (… but also)	国内のみならず海外でも利用されている。
+dakedenaku	〜だけでなく〜も	(だけで(?:は)?なく)[^。]{0,25}?(も)	neutral	not only … but also	雨量だけでなく風速も測定する。
+bakaridenaku	〜ばかりでなく / 〜ばかりか	ばかりで(?:は)?なく|ばかりか	formal	not only (… but also, and more surprisingly)	精度ばかりでなく速度も向上した。
+wamochiron	〜はもちろん / 〜はもとより	は(?:もちろん|勿論)(?!で|の)|はもとより	formal	let alone, to say nothing of	国内はもとより海外からも注目されている。
+dokoroka	〜どころか	どころか	neutral	far from, let alone (the reality is the opposite or goes further)	改善するどころか、かえって悪化した。
+ippou	〜一方（で）	一方で(?!す|あ|は)|一方、|(?<=[るたいだ])一方(?=、)|その一方	formal	on the other hand, while	精度は向上した一方で、計算時間が増加した。
+ippouda	〜一方だ / 〜一方である	(?<=る)一方(?:だ|である|です|であった|でした|となっ)	formal	keeps on (changing in one direction)	観測データは増える一方である。
+hanmen	〜反面	反面	formal	while, on the other hand (the other side of the same thing)	扱いやすい反面、精度に限界がある。
+nonitaishi	〜のに対し（て）	のに対し(?:て|、|まして)	formal	whereas (contrasting two cases)	前者は増加したのに対し、後者は減少した。
+monono	〜ものの	(?<=[るたいだな])ものの	written	although (granting a fact before a contrasting one)	傾向は見られるものの、有意ではない。
+nishitemo	〜にしても / 〜にせよ / 〜にしろ	(?<!いずれ)(?:にしても|にせよ|にしろ)	formal	even if, whichever is the case	いずれの方法を取るにせよ、検証が必要である。
+toshitemo	〜としても	(?<=[るたいだ])としても	neutral	even if (we suppose that)	誤差があるとしても、結論は変わらない。
+tatoe	たとえ〜ても	(たとえ(?!ば)|仮に)[^。]{1,25}?(ても|でも|としても)	neutral	even if	たとえ条件が変わっても、結果は同じである。
+nagaramo	〜ながら（も）	ながらも	formal	although, while (two things that do not sit easily together)	小型ながらも高い性能を持つ。
+tsutsuaru	〜つつある	つつあ(?:る|り|ります|った|りました)	written	is in the process of, is gradually	観測網は整備されつつある。
+tsutsu	〜つつ（も）	(?<=[いきしちにひみりえけせてねへめれぎじびべげ])つつ(?:も|、)	written	while doing; although	安全性を確保しつつ、効率を高める。
+dewanaku	〜ではなく	ではなく(?:て)?|ではなくて	neutral	not … but	原因は装置ではなく、設定にあった。
+toiuyori	〜というより（も）	というより(?:も|は)?	neutral	rather than (a better way of putting it follows)	誤差というよりも、系統的なずれである。
+# --- strength of a claim
+nisuginai	〜にすぎない	に(?:過|す)ぎ(?:ない|ず|ません|なかった)	formal	is no more than, merely	これは一例にすぎない。
+nihokanaranai	〜にほかならない	に(?:ほか|他)なら(?:ない|ず|ません)	written	is nothing other than	この差は測定誤差にほかならない。
+nichigainai	〜に違いない	に(?:違|ちが)いな(?:い|く|かった)|に(?:違|ちが)いありません	neutral	must be, no doubt	何らかの原因があるに違いない。
+tokangaerareru	〜と考えられる	と考えられ(?:る|ます|た|ている|ており|ております)	formal	it is thought that: a claim put forward with reserve	この差は温度の影響と考えられる。
+toomowareru	〜と思われる	と思われ(?:る|ます|た)	formal	it seems that, it would appear that	原因は別にあると思われる。
+toieru	〜と言える / 〜といえる	と(?:言|い)え(?:る|ます|よう|るだろう|るでしょう)	formal	it can be said that	この手法は有効であると言える。
+tosareru	〜とされる / 〜とされている	とされ(?:る|て(?:いる|おり|います|きた)|ます)	formal	is regarded as, is said to be (by people in general or the field)	この値は安全とされている。
+tomirareru	〜と見られる / 〜とみられる	と(?:見|み)られ(?:る|ます|ている|ており)	formal	is seen as, is expected to (a judgement from the evidence)	今後も増加すると見られる。
+tosuitei	〜と推定される / 〜と予想される	と(?:推定|推測|予想|予測|期待|想定|判断|解釈)され(?:る|ます|た|ている|ており)	formal	is estimated, presumed, expected to be	降水量は百ミリを超えると推定される。
+kotogawakaru	〜ことが分かる / 〜ことが明らかになる	こと(?:が|も)(?:分か|わか|判)(?:る|った|ります|りました|って)|こと(?:が|も)明らか(?:になった|となった|になり|である|になる)	formal	it turns out that, it is shown that	両者に相関があることが分かった。
+shisasuru	〜ことを示唆する / 〜が示唆される	を示唆(?:する|して|し、|します|した|しました)|が示唆され(?:る|た|ます|ている|ました)	written	suggests that (short of showing it)	この結果は別の機構の存在を示唆する。
+kanouseigaaru	〜可能性がある	可能性が(?:ある|あり|あります|高い|低い|考えられ|示され)|可能性も(?:ある|あり|あります)	formal	there is a possibility that, may	測定に誤りがある可能性がある。
+osoregaaru	〜恐れがある	(?:恐|おそ|虞)れが(?:ある|あり|あります)	formal	there is a risk that (of something unwelcome)	精度が低下する恐れがある。
+keikougaaru	〜傾向がある / 〜傾向にある	傾向(?:が|に)(?:ある|あり|あります|見られ|みられ)	formal	tends to	冬に値が高くなる傾向がある。
+hitsuyougaaru	〜必要がある	必要が(?:ある|あり|あります|ない|あった)	neutral	it is necessary to	さらに検証する必要がある。
+bekidearu	〜べきである	べき(?:である|だ|です|で|では|か|点|こと|もの)	formal	should, ought to	この点も考慮すべきである。
+zaruwoenai	〜ざるを得ない	ざるを(?:得|え)(?:ない|ず|ません|なかった)	formal	cannot help but, have no choice but to	計画を変更せざるを得ない。
+naiwakeniwaikanai	〜ないわけにはいかない	ないわけには(?:いかない|いきません|行かない)	neutral	cannot very well not do, must	この問題に触れないわけにはいかない。
+wakeniwaikanai	〜わけにはいかない	(?<!ない)わけには(?:いかない|いきません|行かない)	neutral	cannot (for a reason of principle or circumstance)	この結果を無視するわけにはいかない。
+wakedewanai	〜わけではない	わけでは(?:ない|なく|ありません)|わけじゃない	neutral	it does not mean that, it is not that	すべての場合に当てはまるわけではない。
+wakedearu	〜わけである / 〜わけだ	わけ(?:である|だ|です|であり)(?!は|が)	neutral	that is why, it follows that	したがって、両者は一致するわけである。
+hazudearu	〜はずである / 〜はずだ	はず(?:である|だ|です|であった|の)	neutral	should be, is expected to (by reasoning)	理論上は一致するはずである。
+hazuganai	〜はずがない	はず(?:が|は)(?:ない|ありません)	neutral	cannot be, there is no way that	この値が負になるはずがない。
+towakagiranai	〜とは限らない	とは(?:限|かぎ)ら(?:ない|ず|ません)	neutral	is not necessarily	精度が高いとは限らない。
+towaie	〜とはいえ	とは(?:いえ|言え)(?!な|る|ま|ず)	formal	that said, although	改善したとはいえ、まだ十分ではない。
+toiunowa	〜というのは	というのは	neutral	what is meant by … is; the reason is that	再現性というのは、同じ結果が得られることである。
+toiukotodearu	〜ということである	ということ(?:である|だ|です|になる|になります)	neutral	it means that; (reporting) I understand that	つまり、誤差が大きいということである。
+karakoso	〜からこそ	からこそ	neutral	precisely because	単純だからこそ応用が広い。
+karatoitte	〜からといって	からと(?:いって|言って)	neutral	just because … (it does not follow that)	値が近いからといって、同じ原因とは言えない。
+kotoninaru	〜ことになる	ことにな(?:る|ります|った|りました|り、|って)	neutral	it follows that, it comes about that	誤差は二倍になることになる。
+uru	〜得る / 〜うる / 〜得ない	(?<=[いきしちにひみりえけせてねへめれじびべげ])(?:得る|得ない|得ます|得ません|うる(?=[。、こ場のとか]))|あり(?:得|え)(?:る|ない|ます|ません)	written	can, is possible (得ない: cannot)	このような誤差は十分に起こり得る。
+kanenai	〜かねない	かねな(?:い|く|かった)|かねません	formal	could well (lead to something unwelcome)	この誤差は結論を左右しかねない。
+kaneru	〜かねる	(?<=[いきしちにみりえけせてねめれじ])かね(?:る|ます)(?!ない)	keigo	am not in a position to, find it hard to (a polite refusal)	その点については判断しかねます。
+gatai	〜がたい	(?<=[いきしちにみりえけせてねめれじ])がた(?:い|く|かった)|(?<=[いきしちにみりえけせてねめれじ])難(?:い|く)	written	hard to (bring oneself to accept, believe, say)	この結果は偶然とは考えがたい。
+gachi	〜がち	がち(?:である|だ|な|に|で、|です)	neutral	tends to (something unwelcome), is apt to	冬は観測が欠けがちである。
+dearou	〜であろう	であろう|でありましょう	written	probably is: the written だろう	この傾向は今後も続くであろう。
+youdearu	〜ようである	よう(?:である|であった|であり)	written	it appears that: the written ようだ	値はほぼ一定のようである。
+youniomowareru	〜ように思われる / 〜ように見える	ように(?:思われ|見え|みえ|思え|見受けられ)(?:る|ます|た)	formal	appears to, seems to	両者は関係しているように思われる。
+kanoyouni	〜かのように	かのよう(?:に|な|だ|である)	formal	as if	あたかも連続しているかのように見える。
+tonokotodearu	〜とのことである	とのこと(?:である|だ|です|でした)	formal	I am told that, it is reported that	装置は来月届くとのことである。
+# --- conditions and suppositions
+kagiri	〜限り	(?<=[るたいのな])(?:限|かぎ)り(?:では|は|、|に(?:おいて)?)?(?!な)	formal	as long as, as far as; unless (after ない)	我々の知る限り、同様の報告はない。
+tosureba	〜とすれば / 〜とすると	とすれば|とすると|としたら|としますと	neutral	if we suppose that, then	この仮定が正しいとすれば、値は一定になる。
+naraba	〜ならば	ならば	written	if: the written なら	条件が同じならば結果も同じである。
+deareba	〜であれば	であれば|でありましたら	formal	if it is: the formal なら	可能であれば、追加の観測を行いたい。
+sae_ba	〜さえ〜ば	(さえ)[^。、]{1,15}?((?<=[えけせてねへめれげぜでべ])ば|たら|なら)	neutral	if only, as long as (this one condition holds)	初期値さえ分かれば計算できる。
+ba_hodo	〜ば〜ほど	((?<=[えけせてねへめれげぜでべ])ば)[^、。]{1,12}?(ほど)	neutral	the more … the more	観測点が多ければ多いほど精度が上がる。
+shidai	〜次第	次第(?:で|だ|である|では|です)|(?<=[いきしちにみり])次第、	formal	depending on; as soon as	結果は条件次第で変わる。
+temoyoi	〜てもよい / 〜て差し支えない	(?:て|で)も(?:よい|良い|構わない|かまわない|差し支えない)|(?:て|で)差し支えない	formal	may, it is acceptable to	この項は無視してもよい。
+tewanaranai	〜てはならない	(?:て|で)はなら(?:ない|ず)|(?:て|で)はなりません	formal	must not	この前提を忘れてはならない。
+nebanaranai	〜ねばならない	ねばなら(?:ない|ず)|ねばなりません	written	must: the written なければならない	この点は改めねばならない。
+hokanai	〜ほかない / 〜しかない	(?:より)?ほか(?:は|に)?な(?:い|く)(?=。|、|と|の)|(?<=[るうくすつぬむぶぐ])しかな(?:い|く|かった)	neutral	have no choice but to	再度測定するしかない。
+youganai	〜ようがない	よう(?:が|も)(?:ない|ありません|なかった)	neutral	there is no way to	比較するデータがなく、確かめようがない。
+madenonai	〜までもない	までも(?:ない|なく|ありません)	formal	there is no need to (it goes without saying)	言うまでもなく、精度は重要である。
+kainaka	〜か否か	か否か	written	whether or not: the written かどうか	仮定が成り立つか否かを検討する。
+ikani	いかに〜か	(いかに|如何に)[^。]{1,25}?(か)(?=[をがはにも、。と])	formal	how (much, well) …; how … it is	誤差をいかに小さくするかが課題である。
+ikanaru	いかなる〜	いかなる|如何なる	written	any, whatever: the written どんな	いかなる場合にも適用できる。
+izurenishitemo	いずれにせよ / いずれにしても	いずれに(?:せよ|しても|しろ|しましても)	formal	in any case, either way	いずれにせよ、追加の検証が必要である。
+# --- time, order, occasion
+sai	〜際（に）	(?<=[るたの])際(?:に|は|には|、|の)	formal	when, on the occasion of: the formal とき	解析する際には、単位に注意する。
+tatokoro	〜たところ	(?:た|だ)ところ、|(?:まし)たところ	formal	when I did … (I found that)	条件を変えたところ、結果が改善した。
+ueni	〜上に	(?<=[るたいな])(?:上|うえ)に(?=、|[^立置載乗あ])	formal	on top of, besides (adding a further point of the same kind)	精度が高い上に、計算も速い。
+niitaru	〜に至る / 〜に至って	に(?:至|いた)(?:る|った|って|り、|るまで|りました)	written	reach, come to; even to (the point of)	現在に至るまで観測が続いている。
+wohete	〜を経て	を経(?:て|た|、)	formal	by way of, after going through	審査を経て論文が公開された。
+wokeikini	〜を契機に / 〜をきっかけに	を(?:契機|きっかけ|機)(?:に|として|にして)	formal	taking … as the occasion, prompted by	この災害を契機に観測網が強化された。
+teiku	〜ていく / 〜てくる	(?:て|んで)い(?:く|き、|きます|った|きました|きたい|って)|(?:て|んで)(?:くる|きた|きて|きました|きており|まいり)	neutral	a change going on from now (いく) or up to now (くる)	観測点を徐々に増やしていく。
+gotoni	〜ごとに	(?<!み)ごとに|毎に	neutral	every, each time	十分ごとにデータを記録する。
+atari	〜当たり / 〜につき	(?<=[人回時間年月秒分個件台本点位円])(?:当たり|あたり)|(?<=[0-9０-９一二三四五六七八九十百千万]日)(?:当たり|あたり)|につき(?=、|[0-9０-９一二三四五六七八九十])	neutral	per	一時間当たりの降水量を求める。
+# --- purpose, viewpoint, comparison
+womokutekitoshite	〜を目的として / 〜を目的に	を目的(?:として|に|とした|とする|としまして)	formal	with the aim of	精度の向上を目的として装置を改良した。
+wotaishouni	〜を対象に / 〜を対象として	を対象(?:に|として|とした|とする|としまして)	formal	taking … as its object, for	学生を対象に調査を行った。
+wozenteini	〜を前提に / 〜を前提として	を前提(?:に|として|とした|とする)	formal	on the premise of	線形性を前提として解析する。
+nokantenkara	〜の観点から	(?:の|という)観点(?:から|で|に立)	formal	from the viewpoint of	安全性の観点から設計を見直した。
+notende	〜の点で / 〜という点で	(?:の|という|この|その)点(?:で|において)(?!す|あ)	formal	in that, in terms of	計算量の点で優れている。
+nikakawaru	〜に関わる / 〜に係る	に(?:関わ|かかわ|係)(?:る|って|り、)	formal	relating to, bearing on	安全に関わる重要な問題である。
+todouyouni	〜と同様に	と(?:同様|同じよう)(?:に|の|、|である|です)|と同じく	formal	in the same way as	前回と同様に解析を行った。
+tokotonari	〜と異なり / 〜と違って	と(?:は)?(?:異なり|違って|異なって)	formal	unlike	従来の方法と異なり、校正を必要としない。
+nikawatte	〜に代わって / 〜の代わりに	に(?:代|かわ)(?:わって|って|わり、|り、)|の(?:代|か)わりに	neutral	instead of, in place of	実測値の代わりに推定値を用いた。
+toitta	〜といった	といった	neutral	such as (naming examples)	雨や雪といった降水を観測する。
+youni_shimesu	〜ように / 〜通り（示す、述べる）	(?:示す|示した|示します|述べた|述べる|述べました|見る|分かる|わかる|説明した|申し上げた|お話しした)(?:ように|通り|とおり)	formal	as (shown, stated, can be seen)	図１に示すように、値は増加している。
+notoori	〜の通り / 〜た通り	(?:の|た)(?:通り|とおり)(?:に|、|で|である|です|の)?	neutral	as, in the way that	結果は以下の通りである。
+# --- the written style itself
+dearu	である体（〜である、〜であり）	であ(?:る|り|った|って|ります|りました)(?=。|、|が|と|か|こと|ため|の|[一-龯])	written	the written copula: だ and です in papers and reports	この手法は有効である。
+nodearu	〜のである	の(?:である|であり|であった|であります)	written	explains or asserts with emphasis: the written のだ	つまり、誤差は系統的なものなのである。
+renyou	連用中止（〜され、〜を行い、〜であり、）	(?<=[一-龯ぁ-ん])(?:され|させ|られ|行い|用い|示し|得られ|比べ|含み|考え|調べ|求め)、|(?<=[とにく])なり、|(?<=[がはもく])あり、	written	a verb stem before a comma joins clauses: the written て	データが収集され、解析を行い、結果を比較した。
+teori	〜ており	(?:て|で)おり、|(?:て|で)おらず	written	the written ていて: is …ing, and	観測は継続しており、データも増えている。
+zuni	〜ずに	(?:(?<=[わかさたならがばぜせえけてねめれ])|(?<=[一-龯]ま))ずに	neutral	without doing	補正を行わずに解析した。
+zu	〜ず、	(?:(?<=[わかさたならがばせえけてねめれ])|(?<=[一-龯]ま))ず、	written	not … and: the written なくて	原因は分からず、検討を続けている。
+beku	〜べく	(?<!なる)(?<=[るす])べく	written	in order to	精度を高めるべく、装置を改良した。
+sura	〜すら	(?<=[一-龯ァ-ヶでにと])すら	written	even: a stronger, written さえ	基本的な値すら得られていない。
+# --- connectives
+sunawachi	すなわち	すなわち|即ち	written	that is, namely	平均、すなわち期待値を求める。
+iwayuru	いわゆる	いわゆる|所謂	neutral	so-called, what is called	これはいわゆる過学習である。
+iwaba	いわば	いわば|言わば	formal	so to speak	これはいわば基準となる値である。
+shitagatte	したがって	(?:^|、|。)(?:したがって|従って)、	written	therefore	したがって、この仮定は妥当である。
+yueni	それゆえ / ゆえに	それ(?:ゆえ|故)|(?:ゆえ|故)に	written	hence, for that reason	それゆえ、補正が必要となる。
+sonotame	そのため	そのため(?:、|に)	neutral	for that reason, so	そのため、観測点を増やした。
+sonokekka	その結果	その結果(?:、|として)	neutral	as a result	その結果、誤差が半分になった。
+nao	なお	(?:^|。)なお、	formal	note also that, incidentally (adds a side remark)	なお、詳細は付録に示す。
+tadashi	ただし	(?:^|。|、)(?:ただし|但し)、	formal	however, provided that (adds a condition or exception)	ただし、雨天の場合を除く。
+shikashinagara	しかしながら	しかしながら	written	however: the written しかし	しかしながら、課題も残されている。
+aruiwa	あるいは	あるいは|或いは	formal	or; or possibly	増加する、あるいは一定である。
+oyobi	および / ならびに	および|及び|ならびに|並びに	written	and: the written と (ならびに joins larger groups)	温度および湿度を測定した。
+moshikuwa	もしくは / または	もしくは|若しくは|または|又は	formal	or	手動もしくは自動で設定する。
+katsu	かつ	(?<=[一-龯ぁ-んァ-ヶ、])かつ(?=、|[一-龯ァ-ヶ])|且つ	written	and also, while at the same time	簡単かつ正確な方法である。
+naishi	〜ないし	(?<=[一-龯0-9０-９ァ-ヶ])ないし(?:は)?(?=[一-龯0-9０-９ァ-ヶ])	written	or; from … to	三ないし五回測定する。
+# --- polite and humble speech in talks
+gozaimasu	〜ございます	(?<!とう)(?<!よう)ござい(?:ます|ました|まして|ません)	keigo	the polite ある, and です as でございます	質問がございましたら、お願いいたします。
+itashimasu	〜いたします	(?<![おご御])(?:いた|致)し(?:ます|ました|まして|たい)	keigo	humble する	これから発表をいたします。
+o_shimasu	お〜します / ご〜いたします	(?:ご|御)[一-龯]{2,4}(?:を)?(?:いた|致)?し(?:ます|ました|たい)(?!ょ)|お[一-龯]{1,2}[ぁ-ん]?(?:いた|致)?し(?:ます|ました|たい)(?!ょ)|(?:お|ご|御)[一-龯]{1,3}[ぁ-ん]?(?:を)?申し上げ	keigo	humble: I do … (for you)	結果をご報告いたします。
+teorimasu	〜ております	(?:て|で)おり(?:ます|まして|ました|ません)	keigo	humble and polite ています	現在、解析を進めております。
+orimasu	おります	(?<![てで])おり(?:ます|まして|ました|ません)	keigo	humble いる	担当者は本日こちらにおります。
+saseteitadaku	〜させていただきます	させていただ(?:きます|きました|ければ|きたい|く|いて|けます)	keigo	I will (take the liberty to) do: a very deferential します	それでは、発表を始めさせていただきます。
+teitadaku	〜ていただく	(?<!させ)(?:て|で)いただ(?:きます|きました|ければ|けます|きたい|けると|き、|いて|けません)	keigo	have someone kindly do (for me)	こちらの図を見ていただきたいと思います。
+goran	ご覧ください / ご覧のように	ご覧(?:ください|いただ|にな|のよう|の通り|のとおり)	keigo	honorific 見る: please look; as you can see	こちらのグラフをご覧ください。
+moushiageru	申し上げます / 申します	申し上げ(?:ます|ました|たい)|申し(?:ます|ました)	keigo	humble 言う	改めてお礼を申し上げます。
+zonjimasu	存じます	存じ(?:ます|ております|ません|上げ)	keigo	humble 思う and 知る	お役に立てれば幸いに存じます。
+mairimasu	参ります / 〜てまいります	(?:参|まい)り(?:ます|ました|たい)	keigo	humble 行く and 来る; after て, a deferential ていきます	今後も観測を続けてまいります。
+irassharu	いらっしゃる / おっしゃる	いらっしゃ(?:る|います|い|って|った)|おっしゃ(?:る|います|った|って|い)|仰(?:る|って|った|います)	keigo	honorific いる, 行く, 来る / honorific 言う	先生がおっしゃった通りです。
+o_ninaru	お〜になる	お[一-龯]{1,2}[ぁ-ん]{0,2}にな(?:る|り|って|った|れ)|(?:ご|御)[一-龯]{2,3}にな(?:る|り|って|った|れ)	keigo	honorific: (you, they) do	すでにお気づきになった方もいらっしゃるかと思います。
+deshouka	〜でしょうか	でしょうか	spoken	a softened question: would it be …?	この理解でよろしいでしょうか。
+dewanaika	〜のではないか	のではない(?:か|でしょうか|だろうか|かと)|んじゃない(?:か|でしょうか|かと)	neutral	isn't it that …: a claim put as a question, to soften it	原因は別にあるのではないかと考えています。
+katoomoimasu	〜かと思います	かと(?:思い|存じ|考え)(?:ます|ております|ています)|かと思われます	spoken	I would think that: softer than と思います	これが主な原因かと思います。
+tokangaeteimasu	〜と考えております / 〜と思っております	と(?:考え|思っ|思い)て(?:おり|い)ます	spoken	I think that, we consider that (the speaker's own view, politely)	今後さらに検証が必要だと考えております。
+nodesuga	〜のですが / 〜わけですが	(?:の|ん|わけ)ですが、?|(?:の|ん|わけ)ですけれども、?|(?:の|ん)ですけど、?	spoken	…, and (setting the scene for what the speaker says next)	こちらが結果なのですが、少し説明が必要です。
+toiukotode	ということで	(?:^|。|、)ということで、|ということで(?=、)	spoken	so, that being the case (moving on from what was said)	ということで、次の話題に移ります。
+toiufuuni	〜というふうに	という(?:ふう|風)(?:に|な)	spoken	in such a way that, like this	値が徐々に増えていくというふうに見えます。
+toiukatachide	〜という形で	という(?:形|かたち)(?:で|に|の)	spoken	in the form of, by way of	まとめという形でもう一度示します。
+tooshitai	〜たいと思います	たいと(?:思い|考え|存じ)(?:ます|ております)	spoken	I would like to: the standard way to announce what you will do	まず背景について説明したいと思います。

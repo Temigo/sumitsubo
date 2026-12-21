@@ -15,7 +15,7 @@ How the desktop program works, in more detail than the [README](../README.md).
 
 ## The cards
 
-You do not design cards in Sumitsubo. There are six kinds, each made automatically from your own
+You do not design cards in Sumitsubo. There are seven kinds, each made automatically from your own
 sources, and each aimed at something a plain word-and-meaning flashcard does not train.
 
 | Card | Front | Back | What it trains |
@@ -25,7 +25,8 @@ sources, and each aimed at something a plain word-and-meaning flashcard does not
 | **Kanji in context** | One kanji with words you have met that use it | That reading, the words' readings and meanings | A kanji as a reading inside real words, one reading at a time |
 | **Collocation** | A sentence with the verb hidden: 仮説を＿＿. The English is shown too while the card is New or Young, and dropped once it is Mature | The full sentence and meaning | Which verb goes with which noun, the step from intermediate to advanced |
 | **Contrast** | Two to four things that are easily confused, side by side | What tells them apart | Kanji that look alike (検 験), readings of one kanji (出: しゅつ, だ), words that sound the same (構成, 較正), and keigo (言う, おっしゃる, 申す) |
-| **Say it** | A sentence with the word left out, and its meaning. Only for words you marked | The word, its reading, and other words that would also answer | Producing the word, for a talk you give, not only recognising it |
+| **Say it** | A sentence with the word or phrase left out, and its meaning or its job. Only for what you marked | The word or phrase, and others that would also answer | Producing it, for a talk you give, not only recognising it |
+| **Grammar** | A sentence of yours with a pattern marked (〜ものの). Only for patterns you pinned | The pattern, its register, and what it means | Noticing a pattern of written or formal Japanese when you meet it |
 
 Every kind keeps its own memory state. Listening to a word, reading it, saying it, and telling it
 from its look-alike are learned and scheduled separately.
@@ -124,6 +125,46 @@ to learn beside its relatives.
 Families come from how words are written, not from what they mean, so a block can gather words
 that are related only in form.
 
+### The grammar of a source
+
+Papers and talks lean on a fairly small set of patterns that everyday Japanese uses little:
+〜において, 〜に基づいて, 〜ものの, 〜ざるを得ない, 〜と考えられる, the である style, the humble
+forms of a talk. Reading alone is slow to teach them, because a text can be followed by its
+content words while the patterns slide past. A minute of attention before or after reading
+changes that: once a pattern has a name, you notice it.
+
+- **Each source has a grammar list**: on its page, the tab *Grammar*; or `sumitsubo grammar 12`;
+  on the reader, in Study, *Sources*, hold Confirm on a source. It gives the patterns the source
+  uses, the most used first: the pattern, its register (written, formal, spoken, keigo, neutral),
+  a line on what it means, how often it occurs, and sentences of the source that use it.
+- **About 180 patterns are known**, in `sumitsubo/data/grammar.tsv`. The explanations are short
+  on purpose and are our own; a grammar dictionary says more.
+- **Make a card** of the few that keep tripping you (the button on the row, or
+  `sumitsubo grammar 12 --pin monono`). The card shows a sentence of yours with the pattern marked
+  and asks what it says; the back names and explains it. It is scheduled like any other card.
+  *Remove card* takes it away again, with what was learned of it.
+- **Patterns are found by their wording**, not by parsing the sentence. That is quick and needs
+  nothing installed, and it is sometimes wrong: characters that spell a pattern can belong to
+  something else. A pattern with a gap (〜ば〜ほど, 〜だけでなく〜も) is found when its parts are a
+  few words apart.
+
+### Set phrases of talks
+
+A talk is held together by set phrases: for opening, for moving on, for pointing at a figure, for
+a cautious reading of a result, for taking a question. When you give a talk the terms are on your
+slides; these phrases are what you produce from memory.
+
+- ***Library, Cards, Phrases*** (or `sumitsubo phrases`) lists about sixty of them under the job
+  each does, with how often your sources use each one and a sentence of yours that does.
+- **Tick a phrase** to say that you need it. It gets a Say it card that asks with the job ("Move
+  on to the next topic.") and, when a sentence of yours uses the phrase, shows that sentence with
+  the phrase left out: ＿＿、観測結果＿＿＿＿。 The back gives the phrase and the others that do the
+  same job, the ones your sources use most first. Any of them is a right answer.
+- **A talk you will give marks the phrases it uses**, as it does its words, and they are asked
+  first.
+- The list comes with the program (`sumitsubo/data/phrases.tsv`). It is a starting set written by
+  hand, not yet drawn from your own talks.
+
 ### How this differs from a deck tool
 
 This is how we understand the tools most learners use; each does its own job well.
@@ -131,7 +172,7 @@ This is how we understand the tools most learners use; each does its own job wel
 | | Plain Anki | Renshuu | Sumitsubo |
 |---|---|---|---|
 | Where cards come from | You make them, or download a shared deck | Its own vocabulary, kanji, grammar and sentence schedules | Your own talks, papers and books |
-| Card design | Yours to design and maintain | Fixed by the site, with many options | Fixed: six kinds, no options to tune |
+| Card design | Yours to design and maintain | Fixed by the site, with many options | Fixed: seven kinds, no options to tune |
 | Sentences on a card | Whatever the deck author put there | The site's example sentences | Sentences from your sources, several per word, rotating |
 | Kanji | A separate deck, usually by meaning | Per kanji, with its readings | Per reading, inside words you have met |
 | Confusable items | Not connected to each other | Not grouped into cards | Contrast cards, built from what you have met |
@@ -198,7 +239,8 @@ section you are in.
 - **Library.** *Sources*: one line a source with how readable it is today, the chosen source on
   top. *Cards*: one line a card, the chosen card on top with its word and every sentence it can be
   shown with; filters for state, kind and source; Contrast cards, word families and what you
-  suspended or marked by hand are views of the same page. *Add a source*: a link, a file, text, or page photos.
+  suspended or marked by hand are views of the same page, and so is *Phrases*. A source's page has
+  its cards, its text and its grammar list. *Add a source*: a link, a file, text, or page photos.
   "Check difficulty only" shows how readable something is without adding it.
 - **Statistics.** *Overview*, *Kanji* (every kanji by JLPT level, coloured by how well you know
   it), *Reviews* (twelve weeks day by day, what falls due, totals by month).
@@ -532,6 +574,8 @@ sumitsubo add "https://www.youtube.com/watch?v=..." --tags "physics/detector, se
     sumitsubo say                                  # list them
     sumitsubo talk 12 --date 2027-02-20            # source 12 is a talk you will give: its words first, and marked to say (--off)
     sumitsubo families                             # word families; families 率 for one block or word
+    sumitsubo grammar 12                           # the grammar list of source 12 (--pin ID makes a card of a pattern, --unpin ID removes it)
+    sumitsubo phrases                              # set phrases of talks by job (--say ID marks one as needed, --off ID takes that back)
     sumitsubo contrast                             # list the contrast cards
     sumitsubo frequency                            # download the frequency list once, or: frequency FILE
     sumitsubo import core.apkg                     # progress from an Anki deck, with its review history
@@ -568,7 +612,9 @@ on the source's page; add real field terms to a glossary and process the source 
   Settings and chosen for meanings.
 - A kanji's JLPT level comes from Jonathan Waller's lists, which are unofficial (no official list exists). A kanji not on them falls back to KANJIDIC's older four-level scale.
 - Words whose reading cannot be split by kanji (今日, 大人, 日本) produce no kanji-reading items.
-- Grammar points are not detected. Short kana-only grammatical expressions are set aside.
+- Grammar: only the patterns of the program's list are found, and by their wording, so a few are
+  found where they are not, and patterns outside the list are not found at all. Short kana-only
+  grammatical expressions are still kept off the word cards.
 - A "say it" card asks with the dictionary's first two senses, which may not be the sense your
   sentence uses; a glossary entry replaces them. The other answers it accepts, and word families,
   are found mechanically (shared wordings, shared written pieces) and can be off.

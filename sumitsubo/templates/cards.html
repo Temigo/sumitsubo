@@ -9,9 +9,10 @@
 <h3>Kind</h3>
 {% set st = state if state not in ('', 'suspended') else 'learn' %}
 {{ f('All kinds', none, not kind and state != 'suspended', '/cards?state=' ~ st ~ keep) }}
-{% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('produce', 'Say it')] %}{{ f(label, counts.get(val, 0), kind == val, '/cards?state=' ~ st ~ '&kind=' ~ val ~ keep) }}{% endfor %}
+{% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('produce', 'Say it'), ('grammar', 'Grammar')] %}{{ f(label, counts.get(val, 0), kind == val, '/cards?state=' ~ st ~ '&kind=' ~ val ~ keep) }}{% endfor %}
 {{ f('Contrast', counts.contrast, kind == 'contrast', '/cards?kind=contrast') }}
 {{ f('Families', counts.families, false, '/families') }}
+{{ f('Phrases', counts.phrases, false, '/phrases') }}
 {% endblock %}
 {% block main %}
 {% if marked or contrasts is not none %}<div class="toolbar"><h1>Cards</h1></div>
@@ -26,11 +27,11 @@
 <section class="box" data-item="{{ c.item_id }}" style="display:grid;grid-template-columns:minmax(200px,300px) minmax(0,1fr);gap:28px;align-items:start">
   <div style="display:flex;flex-direction:column;gap:12px">
     <div class="label">The {{ 'kanji reading' if c.kind == 'kanji' else 'word' }}</div>
-    <div><div style="font-size:21px;font-weight:700">{{ c.lemma }}【{{ c.reading }}】</div><div class="mute">{{ c.gloss }}</div>
+    <div><div style="font-size:21px;font-weight:700">{{ c.lemma }}{% if c.reading %}【{{ c.reading }}】{% endif %}</div><div class="mute">{{ c.gloss }}</div>
       {% if c.other_readings %}<div class="small mute">Also read {{ c.other_readings|join('、') }}</div>{% endif %}</div>
     <div class="row small mute">{{ c.label }} {{ m.chip(c) }}{% if c.register %}<span class="tag">{{ c.register }}</span>{% endif %}<a href="/source/{{ c.source_id }}">{{ c.source }}</a></div>
     <div class="row acts"><button onclick="setStatus({{ c.item_id }}, 'known', this)">I know this {{ 'reading' if c.kind == 'kanji' else 'word' }}</button><button onclick="setStatus({{ c.item_id }}, 'ignored', this)">Suspend this {{ 'reading' if c.kind == 'kanji' else 'word' }}</button></div>
-    {% if c.kind in ('word', 'produce') %}<label class="row small"><input type="checkbox" {{ 'checked' if c.said }} onchange="setSay({{ c.item_id }}, this.checked)" style="width:16px;height:16px"> I need to say this</label>{% endif %}
+    {% if c.kind in ('word', 'produce') and not c.phrase %}<label class="row small"><input type="checkbox" {{ 'checked' if c.said }} onchange="setSay({{ c.item_id }}, this.checked)" style="width:16px;height:16px"> I need to say this</label>{% endif %}
   </div>
   <div style="min-width:0">
   {% if c.kind == 'kanji' %}<div class="label">Words it is shown in</div>
@@ -40,7 +41,7 @@
       <span class="small mute">{{ x.source or c.source }}{% if x.location %} &middot; {{ x.location }}{% endif %}</span></span>
       {% if x.clip %}<audio controls preload="none" src="/clip/{{ x.id }}" style="max-width:150px"></audio>{% endif %}<button class="tiny" onclick="badSentence({{ x.id }}, this)">Bad sentence</button></div>{% endfor %}
     {% if c.hint %}<div class="small mute" style="padding-top:8px">Hint while young: {{ c.hint }}</div>{% endif %}
-    {% if c.kind == 'produce' %}<div class="small mute" style="padding-top:8px">Asked with: {{ c.prompt }}{% if c.also %} &middot; also accepted: {% for w, r in c.also %}{{ w }}【{{ r }}】{{ '、' if not loop.last }}{% endfor %}{% endif %}</div>{% endif %}
+    {% if c.kind == 'produce' %}<div class="small mute" style="padding-top:8px">Asked with: {{ c.prompt }}{% if c.also %} &middot; also accepted: {% for w, r in c.also %}{{ w }}{% if r %}【{{ r }}】{% endif %}{{ '、' if not loop.last }}{% endfor %}{% endif %}</div>{% endif %}
   {% endif %}
   </div>
 </section>
@@ -79,7 +80,7 @@
 <a class="lrow{{ ' on' if chosen and c.id == chosen.id }}" data-item="{{ c.item_id }}" href="{{ link }}&p={{ pager.page }}&sel={{ c.id }}" style="grid-template-columns:86px minmax(0,1.6fr) minmax(0,1fr) 70px">
   <span class="small mute lcell">{{ c.label }}</span>
   <span class="cut ja lcell">{% if c.kind == 'kanji' %}{{ c.lemma }}{% for w in c.words %}　{{ w.lemma }}{% endfor %}{% elif c.kind == 'colloc' %}{{ c.parts[0] }}<b class="hidden">{{ c.parts[1] }}</b>{{ c.parts[2] }}{% else %}{{ c.parts[0] }}<b>{{ c.parts[1] }}</b>{{ c.parts[2] }}{% endif %}</span>
-  <span class="cut lcell"><b style="color:var(--fg)">{{ c.lemma }}【{{ c.reading }}】</b> <span class="mute small">{{ c.gloss }}</span></span>
+  <span class="cut lcell"><b style="color:var(--fg)">{{ c.lemma }}{% if c.reading %}【{{ c.reading }}】{% endif %}</b> <span class="mute small">{{ c.gloss }}</span></span>
   <span style="text-align:right">{{ m.chip(c) }}</span></a>{% endfor %}</section>
 {% else %}<div class="box mute">No cards match.</div>{% endif %}
 {% endif %}

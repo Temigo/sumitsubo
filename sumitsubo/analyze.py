@@ -10,7 +10,7 @@ import uuid
 import datetime as dt
 import math
 
-from . import config, contrast, db, families, memory, register, say
+from . import config, contrast, db, families, memory, patterns, register, say
 from .dictdata import PARTICLES
 from .dictdata import hira, kanji_of
 from .furigana import align
@@ -314,11 +314,13 @@ def rebuild_cards(con, tell=None) -> dict:
     only such word.
     """
     memory.recompute(con)
+    patterns.scan(con)                # where grammar patterns and set phrases are, for the sources that changed
     say.sync_talks(con)
     con.execute("DELETE FROM cards WHERE item_id IN (SELECT id FROM items WHERE band='suspended')")
-    con.execute("DELETE FROM cards WHERE item_id NOT IN (SELECT DISTINCT item_id FROM occ) AND kind<>'kanji'")
+    con.execute("""DELETE FROM cards WHERE item_id NOT IN (SELECT DISTINCT item_id FROM occ) AND kind<>'kanji'
+                   AND item_id NOT IN (SELECT id FROM items WHERE kind IN ('grammar','phrase'))""")   # those live in `hits`, not in `occ`
     con.execute("DELETE FROM cards WHERE kind='listen' AND item_id IN (SELECT id FROM items WHERE band='mature')")
-    made = dict(word=0, listen=0, kanji=0, colloc=0, produce=0)
+    made = dict(word=0, listen=0, kanji=0, colloc=0, produce=0, grammar=0)
 
     def add(kind, item_id, source_id, sentence_id) -> int:
         made[kind] += 1
@@ -336,7 +338,7 @@ def rebuild_cards(con, tell=None) -> dict:
     cands = _candidates(con)
     pools: list = []
     have = {}
-    old = con.execute("SELECT id, kind, item_id, source_id, sentence_id FROM cards WHERE kind NOT IN ('kanji','produce')").fetchall()
+    old = con.execute("SELECT id, kind, item_id, source_id, sentence_id FROM cards WHERE kind NOT IN ('kanji','produce','grammar')").fetchall()
     # How far the work is, for a progress bar: cards kept, words looked at, kanji cards, and the two closing passes.
     n_words = con.execute("SELECT COUNT(DISTINCT item_id) FROM occ").fetchone()[0]
     n_kanji = con.execute("SELECT COUNT(*) FROM items WHERE kind='kanji'").fetchone()[0]
@@ -388,6 +390,42 @@ def rebuild_cards(con, tell=None) -> dict:
         if c and (pool[0] if pool else None) != c["sentence_id"]:
             con.execute("UPDATE cards SET sentence_id=? WHERE id=?", (pool[0] if pool else None, c["id"]))
         cid = c["id"] if c else add("produce", w["id"], home, pool[0] if pool else None)
+        pools += [(cid, sid, n) for n, sid in enumerate(pool)]
+    # The same card for a set phrase marked as one to say (an item of kind 'phrase'): it asks with
+    # the job the phrase does, in a sentence of yours that uses it when there is one.
+    anywhere = con.execute("SELECT MIN(id) FROM sources WHERE status='done'").fetchone()[0]
+    for w in con.execute("""SELECT i.id, i.key, i.lemma, s.origin FROM say s JOIN items i ON i.id=s.item_id
+                            WHERE s.off=0 AND i.kind='phrase' AND i.band<>'suspended'""").fetchall():
+        found = patterns.candidates(con, patterns.P, w["key"]) if w["key"] in patterns.phrases() else None
+        c = kept.pop(w["id"], None)
+        if found is None or anywhere is None:      # the phrase is no longer in the list, or there is no source at all
+            if c:
+                kept[w["id"]] = c
+            continue
+        talk = int(w["origin"][5:]) if (w["origin"] or "").startswith("talk:") and w["origin"][5:].isdigit() else None
+        home = c["source_id"] if c else talk or min((x["source"] for x in found), default=anywhere)
+        pool = _pool([x for x in found if say.usable(x, w["lemma"])], home, keep=c["sentence_id"] if c else None)
+        if c and (pool[0] if pool else None) != c["sentence_id"]:
+            con.execute("UPDATE cards SET sentence_id=? WHERE id=?", (pool[0] if pool else None, c["id"]))
+        cid = c["id"] if c else add("produce", w["id"], home, pool[0] if pool else None)
+        pools += [(cid, sid, n) for n, sid in enumerate(pool)]
+    if kept:
+        con.execute("DELETE FROM cards WHERE id IN (%s)" % ",".join(str(c["id"]) for c in kept.values()))
+    # A card for every grammar pattern you pinned: the pattern in sentences of yours, its
+    # explanation on the back. It goes when no sentence of yours has the pattern any more.
+    kept = {r["item_id"]: r for r in con.execute("SELECT id, item_id, source_id, sentence_id FROM cards WHERE kind='grammar'")}
+    for w in con.execute("SELECT id, key, first_source FROM items WHERE kind='grammar' AND band<>'suspended'").fetchall():
+        found = patterns.candidates(con, patterns.G, w["key"])
+        c = kept.pop(w["id"], None)
+        if not found:
+            if c:
+                kept[w["id"]] = c
+            continue
+        home = c["source_id"] if c else w["first_source"] if any(x["source"] == w["first_source"] for x in found) else min(x["source"] for x in found)
+        pool = _pool(found, home, keep=c["sentence_id"] if c else None)
+        if c and pool[0] != c["sentence_id"]:
+            con.execute("UPDATE cards SET sentence_id=? WHERE id=?", (pool[0], c["id"]))
+        cid = c["id"] if c else add("grammar", w["id"], home, pool[0])
         pools += [(cid, sid, n) for n, sid in enumerate(pool)]
     if kept:
         con.execute("DELETE FROM cards WHERE id IN (%s)" % ",".join(str(c["id"]) for c in kept.values()))
@@ -488,7 +526,7 @@ def _rank(con):
                       ELSE (SELECT COALESCE(SUM(n),0) FROM occ WHERE item_id=c.item_id AND source_id=c.source_id) END AS n,
                       (SELECT COALESCE(SUM(n),0) FROM occ WHERE item_id=c.item_id) AS total
                FROM cards c JOIN items i ON i.id=c.item_id WHERE c.source_id=?""", (src,)).fetchall()
-        order = {"word": 0, "colloc": 0, "listen": 1, "produce": 1, "kanji": 2}
+        order = {"word": 0, "colloc": 0, "listen": 1, "produce": 1, "kanji": 2, "grammar": 3}
         rows.sort(key=lambda r: (r["band"] == "mature", -r["n"], -r["total"], r["freq"] or 10**9, r["kind"] == "kanji", r["item_id"], order[r["kind"]]))
         con.executemany("UPDATE cards SET rank=? WHERE id=?", [(n + 1, r["id"]) for n, r in enumerate(rows)])
 

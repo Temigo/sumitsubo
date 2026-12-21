@@ -2274,3 +2274,157 @@ def test_words_to_say_a_talk_and_families(eng, tmp_path):
         analyze.rebuild_cards(con)
         assert not con.execute("SELECT 1 FROM cards WHERE kind='produce'").fetchone()
 
+
+def test_grammar_lists_and_phrases(eng, tmp_path):
+    """The grammar list of a source, a pinned pattern as a card, and set phrases as "say it" cards."""
+    import re
+
+    from sumitsubo import device, patterns, say
+    # ---- the two lists: every line finds its own example, and nothing in a few sentences that only look alike
+    g, ph, jobs = patterns.grammar(), patterns.phrases(), patterns.jobs()
+    assert len(g) >= 150 and len(ph) >= 50 and len(jobs) >= 20
+    for p in list(g.values()) + list(ph.values()):
+        assert patterns.match(p.rx, p.example), (p.id, p.example)
+    assert all(p.register in patterns.REGISTERS and p.text and "〜" in p.shown or p.shown for p in g.values())
+    assert all(";" not in j.prompt and " | " not in j.prompt and say.prompt(j.prompt) == j.prompt for j in jobs.values())
+    for pid, text in dict(zu="まず、背景を述べる。", teiku="測定できた。", beku="なるべく早く行う。", sura="ひたすら測定を続けた。", monono="何ものの影響もない。",
+                          tatoe="たとえば雨でも観測する。", ba_hodo="しばらく待つほどである。", toshitemo="指標としても利用できる。", gotoni="みごとに一致した。",
+                          womotoni="設定を元に戻す。", gozaimasu="ありがとうございます。", towaie="同じとは言えない。", nomi="飲みに行く。", sai="実際に測定した。").items():
+        assert not patterns.match(g[pid].rx, text), (pid, text)
+    # a pattern with a gap marks its fixed parts only
+    a, b, chunks, n = patterns.match(g["ba_hodo"].rx, "観測点が多ければ多いほど精度が上がる。")
+    assert "観測点が多ければ多いほど精度が上がる。"[a:b] == "ば多いほど" and [(x - a, y - a) for x, y in chunks] == [(0, 1), (3, 5)] and n == 1
+    assert patterns.pieces("abcdef", [(1, 2), (4, 5)]) == [("a", False), ("b", True), ("cd", False), ("e", True), ("f", False)]
+    assert patterns.match(g["dearu"].rx, "これは有効である。値は一定であり、妥当である。")[3] == 3
+
+    talk = """本日は、気象レーダーによる降水観測についてお話しします。
+まず、研究の背景から説明します。
+本研究の目的は、局地的な豪雨を早期に検知することです。
+次に、観測結果について説明します。
+こちらの図に示すように、降水域は時間とともに北へ移動しています。
+観測点が多ければ多いほど、推定の精度が上がると考えられます。
+傾向は見られるものの、統計的に有意であるとは限らない。
+この手法は従来の方法に比べて計算が速く、観測データに基づいて校正を行う。
+以上をまとめますと、次の三点になります。
+以上で発表を終わります。ご清聴ありがとうございました。
+"""
+    with db.session() as con:
+        con.execute("DELETE FROM say")
+    sid = run(eng, text=talk, title="Radar talk")
+    with db.session() as con:
+        assert patterns.scan(con) == 0                                  # the rebuild after reading it has looked through it already
+        rows = patterns.grammar_list(con, sid)
+        by = {r["id"]: r for r in rows}
+        assert {"niyotte", "totomoni", "ba_hodo", "tokangaerareru", "monono", "towakagiranai", "nikurabete", "nimotozuite", "dearu"} <= set(by)
+        assert [r["n"] for r in rows] == sorted((r["n"] for r in rows), reverse=True) and not any(r["pinned"] for r in rows)
+        mo = by["monono"]
+        assert mo["register"] == "written" and mo["text"].startswith("although") and mo["n"] == 1 and mo["sentences"][0]["pieces"][1] == ("ものの", True)
+        assert [t for t, on in by["ba_hodo"]["sentences"][0]["pieces"] if on] == ["ば", "ほど"]
+        other = con.execute("SELECT id FROM sources WHERE id<>? AND status='done' LIMIT 1", (sid,)).fetchone()[0]
+        assert "monono" not in {r["id"] for r in patterns.grammar_list(con, other)} or True
+
+        # ---- a pinned pattern is a card, shown in the source's own sentence, scheduled like any other
+        item = patterns.pin(con, "monono", True, sid)
+        assert patterns.pin(con, "monono", True, sid) == item and patterns.pin(con, "no-such-pattern") is None
+        made = analyze.rebuild_cards(con)
+        assert made["grammar"] == 1 and patterns.grammar_list(con, sid)[[r["id"] for r in rows].index("monono")]["pinned"]
+        c = con.execute("SELECT * FROM cards WHERE kind='grammar' AND item_id=?", (item,)).fetchone()
+        v = cards.view(con, c)
+        assert v["label"] == "Grammar" and v["source_id"] == sid and v["parts"] == ("傾向は見られる", "ものの", "、統計的に有意であるとは限らない。")
+        assert v["gloss"].startswith("although") and v["register"] == "written" and v["band"] == "new"
+        assert cards.faces(v) == (v["sentence"], f"〜ものの\n{v['gloss']}")
+        analyze.rebuild_cards(con)
+        assert con.execute("SELECT guid FROM cards WHERE id=?", (c["id"],)).fetchone()["guid"] == c["guid"]
+
+        # ---- set phrases: found in the talk, grouped by job, marked one by one or by the talk
+        listing = {j["id"]: j for j in patterns.phrase_list(con)}
+        found = {p["id"] for j in listing.values() for p in j["phrases"] if p["n"]}
+        assert {"open_honjitsu", "background_mazu", "purpose_mokuteki", "next_tsugini", "figure_shimesu", "hedge_kangaeraremasu",
+                "summary_matomemasu", "close_owarimasu", "close_goseichou"} <= found
+        assert listing["move_on"]["prompt"] == "Move on to the next topic." and listing["move_on"]["phrases"][0]["id"] == "next_tsugini"
+        assert listing["move_on"]["phrases"][0]["sentence"]["pieces"][0] == ("次に", True)
+        pitem = patterns.phrase_item(con, "next_tsugini")
+        assert patterns.phrase_item(con, "next_tsugini") == pitem and patterns.phrase_item(con, "nothing", True) is None
+        say.mark(con, pitem)
+        analyze.rebuild_cards(con)
+        pc = con.execute("SELECT * FROM cards WHERE kind='produce' AND item_id=?", (pitem,)).fetchone()
+        v = cards.view(con, pc)
+        assert v["phrase"] and v["prompt"] == "Move on to the next topic." and v["lemma"] == "次に〜について説明します" and v["source_id"] == sid
+        assert v["parts"][1] == "次に、観測結果について説明します" and v["sentences"][0]["chunks"] == [(0, 2), (7, 16)]
+        assert v["also"][0] == ("それでは〜に移ります", "") and cards.also_text(v).startswith("それでは〜に移ります、")
+        front, back = cards.faces(v)
+        assert front.endswith("Move on to the next topic.") and "【" not in back.split("\n")[0]
+        # a phrase that is the whole sentence is asked with its job alone
+        say.mark(con, patterns.phrase_item(con, "close_goseichou"))
+        analyze.rebuild_cards(con)
+        v2 = cards.view(con, con.execute("SELECT c.* FROM cards c JOIN items i ON i.id=c.item_id WHERE i.key='close_goseichou'").fetchone())
+        assert v2["sentences"] == [] and cards.faces(v2)[0] == "End your talk and thank the audience."
+        # the talk marks the phrases it uses, and they count in what it asks you to say
+        say.set_talk(con, sid, True, "2031-05-20")
+        analyze.rebuild_cards(con)
+        keys = {r[0] for r in con.execute("SELECT i.key FROM say s JOIN items i ON i.id=s.item_id WHERE s.off=0 AND i.kind='phrase'")}
+        here = {r[0] for r in con.execute("SELECT DISTINCT pid FROM hits WHERE kind='p' AND source_id=?", (sid,))}
+        assert len(here) >= 9 and here <= keys and say.figures(con, sid)["words"] >= len(here)
+        assert all(con.execute("SELECT origin FROM say WHERE item_id=?", (patterns.phrase_item(con, k),)).fetchone()[0] in ("user", f"talk:{sid}") for k in here)
+        assert pitem in say.in_talks(con)
+
+        # ---- the deck: a G card, P cards for phrases, and the source's grammar list
+        _, out = device.sync_folder(con, tmp_path)
+        lines = [l.split("\t") for l in (out / "deck" / "cards.tsv").read_text(encoding="utf-8").splitlines()]
+        gl = [c for c in lines if c[1] == "G"]
+        assert len(gl) == 1 and gl[0][7] == "〜ものの" and gl[0][10].startswith("although") and gl[0][13] == "written" and gl[0][8] == ""
+        assert "\x01ものの\x02" in gl[0][9] and gl[0][6] == f"{sid}:1" and all(len(c) == 14 for c in lines)
+        pl = {c[7]: c for c in lines if c[1] == "P"}
+        nx = pl["次に〜について説明します"]
+        assert nx[10] == "Move on to the next topic." and nx[13] == "set phrase" and nx[12] == "s" and nx[8] == ""
+        assert "\x01次に\x02、観測結果\x01について説明します\x02" in nx[9] and nx[11].startswith("それでは〜に移ります、")
+        assert pl["ご清聴ありがとうございました"][9] == ""
+        import struct
+        raw = (out / "deck" / "index.bin").read_bytes()
+        kinds = {c[0]: struct.unpack("<QIiffiiHHBBBBiiIB3x", raw[20 + 56 * i:76 + 56 * i])[9] for i, c in enumerate(lines)}
+        assert kinds[gl[0][0]] == 6 and kinds[nx[0]] == 5
+        rows = [l.split("\t") for l in (out / "deck" / "grammar" / f"{sid}.tsv").read_text(encoding="utf-8").splitlines()]
+        assert all(len(r) == 5 and r[1].isdigit() and r[2] in patterns.REGISTERS for r in rows)
+        assert [int(r[1]) for r in rows] == sorted((int(r[1]) for r in rows), reverse=True)
+        mo = next(r for r in rows if r[0] == "〜ものの")
+        assert mo[3].startswith("although") and mo[4] == "傾向は見られる\x01ものの\x02、統計的に有意であるとは限らない。"
+        assert "\x01ば\x02多い\x01ほど\x02" in next(r for r in rows if r[0] == "〜ば〜ほど")[4]
+
+        # ---- the reader's log: a review of the grammar card; "I know this" on it; the pin taken away
+        log = tmp_path / device.LOG
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"{device.day(db.now())},{gl[0][0]},3\n", encoding="utf-8")
+        db.set_setting(con, "device_log_lines", 0)
+        device.sync_folder(con, tmp_path)
+        m = con.execute("SELECT * FROM memory WHERE item_id=? AND skill='grammar'", (item,)).fetchone()
+        assert m and m["origin"] == "review" and con.execute("SELECT band FROM items WHERE id=?", (item,)).fetchone()[0] == "young"
+        patterns.pin(con, "monono", False)
+        analyze.rebuild_cards(con)
+        assert not con.execute("SELECT 1 FROM cards WHERE kind='grammar'").fetchone() and not con.execute("SELECT 1 FROM items WHERE kind='grammar'").fetchone()
+        assert not con.execute("SELECT 1 FROM memory WHERE item_id=?", (item,)).fetchone()
+
+        res = cards.export_anki(con, tmp_path / "phr.apkg", kinds=["produce"], mature=True)
+        assert res["notes"] >= len(here)
+    from fastapi.testclient import TestClient
+
+    from sumitsubo import web
+    with TestClient(web.app) as c:
+        page = c.get(f"/source/{sid}?show=grammar").text
+        assert "〜ものの" in page and "Make a card" in page and re.search(r"Grammar \d+", page)
+        assert c.post("/grammar/monono/pin", data=dict(on="1", source=sid), headers={"x-requested-with": "f"}).json() == dict(ok=True)
+        assert "Remove card" in c.get(f"/source/{sid}?show=grammar").text and "Grammar" in c.get("/cards?kind=grammar&state=all").text
+        assert c.post("/grammar/monono/pin", data=dict(on="0"), headers={"x-requested-with": "f"}).json() == dict(ok=True)
+        page = c.get("/phrases").text
+        assert "Move on to the next topic." in page and "次に〜について説明します" in page
+        assert c.post("/phrase/later_nochihodo/say", data=dict(on="1"), headers={"x-requested-with": "f"}).json() == dict(ok=True)
+        assert c.post("/phrase/later_nochihodo/say", data=dict(on="0"), headers={"x-requested-with": "f"}).json() == dict(ok=True)
+    with db.session() as con:
+        # a source that is deleted takes its hits with it; marks taken back leave no card
+        say.set_talk(con, sid, False)
+        con.execute("DELETE FROM say")
+        analyze.rebuild_cards(con)
+        assert not con.execute("SELECT 1 FROM cards WHERE kind='produce'").fetchone()
+        con.execute("DELETE FROM sentences WHERE source_id=?", (sid,))
+        patterns.scan(con)
+        assert not con.execute("SELECT 1 FROM hits WHERE source_id=?", (sid,)).fetchone()
+

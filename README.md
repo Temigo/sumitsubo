@@ -23,9 +23,12 @@ detail of your cards, Anki is the better tool.
   audio clips and a difficulty score, with nothing to assemble from separate tools.
 - **Your own material, including academic text.** Field vocabulary, your own glossaries, scanned
   papers, recorded talks. Reference lists, captions and other debris are kept off the cards.
-- **Six kinds of card, made for you.** Words in sentences from your sources, listening, kanji
-  as a reading inside words you have met, collocations, contrast cards for things you mix up, and
-  "say it" cards that ask for the Japanese, for the words you need to produce.
+- **Seven kinds of card, made for you.** Words in sentences from your sources, listening, kanji
+  as a reading inside words you have met, collocations, contrast cards for things you mix up,
+  "say it" cards that ask for the Japanese, for the words and phrases you need to produce, and
+  cards for the grammar patterns you choose.
+- **The grammar of each source.** Which patterns of written and formal Japanese a paper or a talk
+  uses, how often, with a line on each and the source's own sentences.
 - **Aimed at a talk you will give.** Add the script of a talk: its words come first, the ones to
   say are marked, and the source shows how much of it you can read and how much you can say.
 - **Related words together.** 反射率, 透過率 and 吸収率 are learned side by side.
@@ -110,6 +113,7 @@ Picture-book PDFs are sent to the reader in [Matcha Reader](https://github.com/e
 Word frequency data from [Jiten](https://jiten.moe) (CC BY-SA 4.0), downloaded once and kept as a local file.
 Memory model: FSRS through [py-fsrs](https://github.com/open-spaced-repetition/py-fsrs) (MIT).
 Look-alike kanji: the similar-kanji list by siikamiika (MIT), see `sumitsubo/data/README.md`.
+Grammar patterns and talk phrases: two lists written for Sumitsubo, `sumitsubo/data/grammar.tsv` and `phrases.tsv`, under the program's licence.
 The name is the carpenter's ink pot that snaps a straight line onto timber to show where to cut.
 Page photos are read by [NDLOCR-Lite](https://github.com/ndl-lab/ndlocr-lite) (National Diet
 Library, CC BY 4.0), pinned to commit `a25d456` (version 1.4.0). It is fetched by the user from the

@@ -18,7 +18,7 @@ import segno
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import analyze, ankiminer, cards, config, contrast, db, dictdata, families, frequency, imports, ingest, memory, ndl, ocr, pages, pagebook, say
+from . import analyze, ankiminer, cards, config, contrast, db, dictdata, families, frequency, imports, ingest, memory, ndl, ocr, pages, pagebook, patterns, say
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -376,7 +376,9 @@ def source(request: Request, sid: int, kind: str = "", show: str = "cards", all:
             stack, known = stack[start:start + PER_PAGE], known[start:start + PER_PAGE]
         known = [dict(w) | dict(m=memory.describe(w)) for w in known]
         unv = con.execute("SELECT form, n FROM unverified WHERE source_id=? ORDER BY n DESC", (sid,)).fetchall()
+        grammar = patterns.grammar_list(con, sid) if show == "grammar" else []
         tabs = dict(cards=sum(counts.values()), text=s["n_sentences"] or 0, unknown=len(unv),
+                    grammar=con.execute("SELECT COUNT(DISTINCT pid) FROM hits WHERE kind='g' AND source_id=?", (sid,)).fetchone()[0],
                     known=con.execute("SELECT COUNT(DISTINCT o.item_id) FROM occ o JOIN items i ON i.id=o.item_id WHERE o.source_id=? AND i.kind='word' AND i.band='mature'", (sid,)).fetchone()[0],
                     stack=con.execute("SELECT COUNT(DISTINCT o.item_id) FROM occ o JOIN items i ON i.id=o.item_id WHERE o.source_id=? AND i.band IN ('new','young') AND i.first_source<>?", (sid, sid)).fetchone()[0])
         tags = db.tags_of(con, sid)
@@ -389,7 +391,7 @@ def source(request: Request, sid: int, kind: str = "", show: str = "cards", all:
                 all=all, n_mature=n_mature, when=when, talk=talk, priorities=analyze.PRIORITY, tabs=tabs,
                 pager=dict(page=max(1, p), pages=max(1, -(-rows // PER_PAGE)), rows=rows, first=start + 1, last=min(rows, start + PER_PAGE),
                            link=f"?show={show}" + (f"&kind={kind}" if kind else "") + ("&all=1" if all else "")),
-                cards=cs, counts=counts, kind=kind, show=show, sentences=sentences, stack=stack, known=known,
+                cards=cs, counts=counts, kind=kind, show=show, sentences=sentences, stack=stack, known=known, grammar=grammar,
                 unverified=unv, tags=tags, ocr=json.loads(s["options"] or "{}").get("ocr"), paper=json.loads(s["options"] or "{}").get("stats"))
 
 
@@ -418,7 +420,7 @@ def _card_counts(con) -> dict:
     by_kind = {r[0]: r[1] for r in con.execute("SELECT kind, COUNT(*) FROM cards GROUP BY kind")}
     return dict(learn=by_band.get("new", 0) + by_band.get("young", 0), new=by_band.get("new", 0), young=by_band.get("young", 0), mature=by_band.get("mature", 0),
                 suspended=con.execute("SELECT COUNT(*) FROM items WHERE status='ignored' AND id IN (SELECT item_id FROM marks)").fetchone()[0],
-                contrast=sum(contrast.counts(con).values()), families=con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT block, shape FROM families)").fetchone()[0]) | by_kind
+                contrast=sum(contrast.counts(con).values()), phrases=len(patterns.phrases()), families=con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT block, shape FROM families)").fetchone()[0]) | by_kind
 
 
 def _marked(con, mark: str, p: int) -> dict:
@@ -526,6 +528,34 @@ def item_say(request: Request, item_id: int, on: str = Form("1")):
     return JSONResponse(dict(ok=True)) if request.headers.get("x-requested-with") else back(request)
 
 
+@app.post("/grammar/{pid}/pin")
+def grammar_pin(request: Request, pid: str, on: str = Form("1"), source: int = Form(0)):
+    """Make a grammar pattern a card, or take its card away."""
+    with db.session() as con:
+        if pid in patterns.grammar():
+            patterns.pin(con, pid, on == "1", source or None)
+            analyze.rebuild_cards(con)
+    return JSONResponse(dict(ok=True)) if request.headers.get("x-requested-with") else back(request)
+
+
+@app.get("/phrases", response_class=HTMLResponse)
+def phrases_page(request: Request):
+    """Library, Cards, Phrases: the set phrases of talks by the job each does, and which you need to say."""
+    with db.session() as con:
+        return page(request, "phrases.html", jobs=patterns.phrase_list(con), counts=_card_counts(con))
+
+
+@app.post("/phrase/{pid}/say")
+def phrase_say(request: Request, pid: str, on: str = Form("1")):
+    """Mark a set phrase as one you need to say (it gets a "say it" card that asks with its job), or take the mark back."""
+    with db.session() as con:
+        item = patterns.phrase_item(con, pid, create=on == "1")
+        if item:
+            say.mark(con, item, on == "1")
+            analyze.rebuild_cards(con)
+    return JSONResponse(dict(ok=True)) if request.headers.get("x-requested-with") else back(request)
+
+
 @app.get("/families", response_class=HTMLResponse)
 def families_page(request: Request, q: str = "", p: int = 1):
     """Library, Cards, Families: the words of your sources that are built on one block."""
@@ -587,7 +617,7 @@ def export_anki(source: list[int] = Query(default=[]), tag: list[str] = Query(de
                 kind: list[str] = Query(default=[]), deck: str = "Sumitsubo", layout: str = "split", mature: int = 0, progress: int = 0):
     """An Anki deck of the chosen sources and tags (nothing chosen = everything)."""
     source, tag = [x for x in source if x], [t for t in tag if t.strip()]
-    kind = [k for k in kind if k in ("word", "listen", "kanji", "colloc", "produce")]
+    kind = [k for k in kind if k in ("word", "listen", "kanji", "colloc", "produce", "grammar")]
     deck = deck.strip() or "Sumitsubo"
     name = re.sub(r"[^\w.-]+", "-", deck, flags=re.UNICODE).strip("-").lower() or "sumitsubo"
     if len(source) == 1 and not tag and deck == "Sumitsubo":

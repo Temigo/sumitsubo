@@ -1,0 +1,103 @@
+# Set phrases of talks and seminars, grouped by the job each one does (patterns.py).
+# Written for Sumitsubo. GPL-3.0-or-later, like the program.
+#
+# A job line:    @job <TAB> id <TAB> short name <TAB> the prompt a "say it" card asks with
+# A phrase line: id <TAB> job <TAB> phrase as shown <TAB> regular expression <TAB> example
+#   - The expression is searched in each sentence of your sources. Its groups, when it has any, are
+#     the fixed parts of a phrase with a gap; they are what a card leaves out. Without groups the
+#     whole match is.
+#   - A prompt has no semicolon and no " | " (the reader would take them for separate meanings).
+#   - VE stands for the endings します, いたします, させていただきます, したいと思います ...
+#   - The example must match its own expression: the tests check every line.
+#
+@job	open	Opening	Open your talk: say what it is about.
+open_honjitsu	open	本日は〜についてお話しします	(本日は|今日は)、?[^。]{1,40}?(について、?(?:お話し?|ご?発表|ご報告|ご紹介|ご?説明)(?:を)?VE)	本日は、気象レーダーによる降水観測についてお話しします。
+open_title	open	〜と題して発表します	(と題して|というタイトルで|という題目で|という題で)、?[^。]{0,12}?((?:発表|お話し?|ご報告|ご紹介|講演)(?:を)?VE)	「次世代レーダーの現状」と題して発表いたします。
+open_start	open	発表を始めさせていただきます	(?:発表|講演|報告|セミナー|お話)を(?:始め|はじめ)(?:ます|させていただきます|たいと思います|させていただきたいと思います)	それでは、発表を始めさせていただきます。
+@job	thanks_intro	Thanks for the introduction	Thank the chair for introducing you.
+intro_arigatou	thanks_intro	ご紹介ありがとうございます	ご紹介(?:いただき(?:まして)?、?)?ありがとうございま(?:す|した)	ご紹介ありがとうございます。
+intro_azukari	thanks_intro	ご紹介にあずかりました〜です	(ご紹介に(?:あずかり|預かり)ました|ご紹介いただきました|ただいまご紹介いただきました)、?[^。]{1,30}?(です|でございます|と申します)	ただいまご紹介にあずかりました、情報通信研究機構の田中です。
+@job	thanks_chance	Thanks for the invitation	Thank the hosts for the chance to speak.
+chance_kikai	thanks_chance	発表の機会をいただき、ありがとうございます	機会を(?:いただき|頂き|与えていただき|くださり)(?:まして)?、?(?:誠に|大変)?ありがとうございま(?:す|した)	本日は発表の機会をいただき、ありがとうございます。
+chance_omaneki	thanks_chance	お招きいただきありがとうございます	お招き(?:いただき|頂き|くださり)(?:まして)?、?(?:誠に|大変)?ありがとうございま(?:す|した)	本日はお招きいただきありがとうございます。
+@job	courtesy	Asking for goodwill	Ask the audience for their kind attention (at the start or the end).
+yoroshiku	courtesy	よろしくお願いいたします	(?:どうぞ)?よろしくお願い(?:します|いたします|致します|申し上げます)	本日はどうぞよろしくお願いいたします。
+@job	outline	Outline	Give the outline of your talk.
+outline_nagare	outline	本日の内容は以下の通りです	(?:本日|今日|発表|講演|本発表)の(?:内容|流れ|構成|アウトライン|目次)は、?[^。]{0,20}?(?:通り|とおり|なって|ように)(?:です|になります|となります|おります|います)	本日の発表の流れは以下の通りです。
+outline_mazu	outline	まず〜、次に〜、最後に〜	(はじめに|まず|最初に)[^。]{1,40}?(次に|続いて|その後)[^。]{1,40}?(最後に)	まず背景を説明し、次に観測手法を紹介し、最後に結果を示します。
+@job	purpose	Purpose	State the purpose of the work.
+purpose_mokuteki	purpose	本研究の目的は〜ことです	((?:本研究|本発表|この研究|今回の研究|今回)の(?:目的|狙い|ねらい|目標)は)、?[^。]{1,50}?(こと(?:です|であります|にあります|でした|でございます))	本研究の目的は、豪雨を早期に検知することです。
+purpose_sokode	purpose	そこで本研究では〜	(?:そこで|そこで、)(?:本研究|我々|私たち|今回)(?:で)?は	そこで本研究では、新しい観測手法を開発しました。
+@job	background	Background	Start with the background.
+background_mazu	background	まず背景から説明します	(まず|はじめに|最初に)、?[^。]{0,12}?((?:背景|動機|概要|経緯|目的)(?:から|について|を)、?(?:簡単に)?(?:ご?説明|お話し?|ご?紹介)VE)	まず、研究の背景から説明します。
+@job	method	Method	Say what you did.
+method_okonaimashita	method	本研究では〜を行いました	(本研究では|今回は|我々は|私たちは)、?[^。]{1,50}?((?:を|て)(?:行い|実施し|開発し|提案し|調べ|解析し|測定し|評価し|検証し|比較し)ました)	本研究では、二台のレーダーを用いて同時観測を行いました。
+@job	move_on	Moving on	Move on to the next topic.
+next_tsugini	move_on	次に〜について説明します	(次に|続いて|続きまして)、?[^。]{1,30}?((?:について|を)、?(?:ご?説明|お話し?|ご?紹介|ご?報告)VE)	次に、観測結果について説明します。
+next_utsurimasu	move_on	それでは〜に移ります	(それでは|では)、?[^。]{0,20}?(に(?:移り|進み|入り)(?:ます|たいと思います))	それでは、解析結果に移ります。
+next_slide	move_on	次のスライドをお願いします	次の(?:スライド|ページ)(?:を|に|です|で|では|をお願い)	次のスライドをお願いします。
+@job	figure	Pointing to a figure	Point the audience to a figure, a table or a slide.
+figure_shimesu	figure	こちらの図に示すように	(?:こちら|この|その|左|右|上|下|次)の?(?:図|表|グラフ|スライド|写真|結果)(?:に|で)(?:示す|示した|示します|示して|あります?)(?:ように|通り|とおり)	こちらの図に示すように、降水域は北に移動しています。
+figure_shimeshiteimasu	figure	この図は〜を示しています	((?:こちら|この|その)(?:の)?(?:図|表|グラフ|スライド)は)、?[^。]{1,30}?(を(?:示して|表して)(?:います|おります))	この図は、一時間ごとの降水量を示しています。
+figure_goran	figure	こちらをご覧ください	(?:こちら|スライド|図|表|画面|グラフ)(?:の[^。、]{1,8})?を?ご覧(?:ください|いただ)	こちらのグラフをご覧ください。
+figure_gorannoyouni	figure	ご覧のように	ご覧の(?:ように|通り|とおり)	ご覧のように、二つの結果はよく一致しています。
+figure_axes	figure	横軸は〜、縦軸は〜です	(横軸(?:は|が))[^。]{1,20}?(縦軸(?:は|が))	横軸は時間、縦軸は降水強度です。
+@job	define	Defining a term	Introduce or define a term.
+define_towa	define	〜とは、〜のことです	(とは)、?[^。]{1,30}?((?:の)?こと(?:です|を指します|を言います|をいいます|でございます))	フェーズドアレイとは、電子的にビームを走査する方式のことです。
+define_yobimasu	define	〜と呼びます / 〜と呼ばれています	と(?:呼び|呼ばれ|呼んで)(?:ます|ています|ております|おります)	この現象は線状降水帯と呼ばれています。
+@job	result	Reporting a result	Report a result.
+result_wakarimashita	result	その結果、〜ことが分かりました	(その結果|結果として|解析の結果|実験の結果)、?[^。]{1,40}?(こと(?:が|を)(?:分かり|わかり|確認でき|確認し|明らかになり|示され)ました)	その結果、降水の予測精度が向上することが分かりました。
+result_eraremashita	result	〜が得られました	が得られ(?:ました|ています|ております)	従来よりも高い分解能が得られました。
+result_toiukekka	result	〜という結果になりました	という結果(?:に(?:なり|至り)ました|が得られました|です|でした|になっています|となりました)	誤差は五パーセント以下という結果になりました。
+@job	hedge	Cautious interpretation	Give a cautious interpretation.
+hedge_kangaeraremasu	hedge	〜と考えられます	と考えられ(?:ます|ております)	この差は風の影響によるものと考えられます。
+hedge_kangaeteimasu	hedge	〜と考えています	と(?:考え|思っ)て(?:い|おり)ます	今後は別の手法も必要だと考えています。
+hedge_dewanaika	hedge	〜のではないかと思います	のではないかと(?:思い|考え|思われ|考えられ|考えており|考えてい)ます|のではないでしょうか	原因は別のところにあるのではないかと思います。
+hedge_kanousei	hedge	〜可能性があります	可能性が(?:あります|ございます|考えられます|高いです|高いと(?:考え|思))	測定条件が影響している可能性があります。
+hedge_omowaremasu	hedge	〜と思われます	と思われます	この傾向は今後も続くと思われます。
+@job	emphasis	Stressing a point	Stress the point that matters most.
+emphasis_juuyou	emphasis	ここで重要なのは〜	(?:ここで)?(?:重要|大事|大切|ポイント)な(?:の|点|こと)は	ここで重要なのは、観測の時間間隔です。
+emphasis_kyouchou	emphasis	強調したいのは〜	(?:強調|注目|注意)(?:したい|していただきたい|すべき|して(?:いただき|頂き)たい)(?:の|点|こと)は	特に強調したいのは、この手法の汎用性です。
+@job	example	Giving an example	Give an example.
+example_tatoeba	example	例えば〜	(?:例えば|たとえば)、?	例えば、台風の場合を考えます。
+example_ichirei	example	一例として〜	一例(?:として|を挙げ|を示し|をお見せし)|例として(?:は)?、	一例として、昨年七月の事例を示します。
+example_gutaitekini	example	具体的には〜	具体的に(?:は|言いますと|申し上げますと)	具体的には、三十秒ごとに観測を行います。
+@job	compare	Comparing with earlier work	Compare your work with what came before.
+compare_juurai	compare	従来の方法と比べて	従来(?:の[^。、]{1,10}?)?(?:と|に)(?:比べ|比較し)(?:て|ると|ますと|、)	従来の方法と比べて、観測時間が十分の一になりました。
+compare_senkou	compare	先行研究では〜	先行研究(?:では|と|において|によると|によれば|によりますと)	先行研究では、この効果は考慮されていませんでした。
+@job	refer_back	Referring back	Refer back to something you said earlier.
+back_sakihodo	refer_back	先ほど述べたように	(?:先ほど|先程|さきほど|冒頭で|前に|すでに|最初に)(?:も)?[^。、]{0,8}?(?:述べ|申し上げ|お話しし|説明し|ご説明し|紹介し|ご紹介し|お見せし|触れ)(?:た|ました)(?:ように|通り|とおり)	先ほど述べたように、分解能は百メートルです。
+@job	later	Postponing	Say you will come back to something later.
+later_nochihodo	later	後ほど詳しく説明します	(?:後ほど|のちほど|後で|あとで)、?[^。]{0,15}?(?:説明|お話し?|紹介|触れ|述べ|お見せ)(?:します|いたします|ます|たいと思います|させていただきます)	この点については、後ほど詳しく説明します。
+@job	skip	Skipping for time	Say you will skip or shorten something for lack of time.
+skip_jikan	skip	時間の都合で〜	時間の(?:都合|関係)(?:で|上|もあります(?:ので)?|がありますので)	時間の都合で、詳細は省略します。
+skip_katsuai	skip	〜は割愛します	(?:割愛|省略)(?:します|いたします|させていただきます|したいと思います)	導出の詳細は割愛させていただきます。
+@job	summary	Summary	Summarise your talk.
+summary_matomemasu	summary	以上をまとめますと	(?:以上を|最後に|ここまでを|本発表を|本日の内容を)?、?まとめ(?:ますと|ると|ます。|させていただきます|たいと思います|です。|になります|に入ります)	以上をまとめますと、次の三点になります。
+@job	future	Future work	Say what remains to be done.
+future_kadai	future	今後の課題としては〜	今後の(?:課題|予定|展望|方針)(?:は|として(?:は)?|としまして(?:は)?|です)	今後の課題としては、観測範囲の拡大が挙げられます。
+future_yotei	future	今後は〜する予定です	(今後は?)、?[^。]{1,30}?(予定です|と考えています|と考えております|たいと思います|必要があります|ていきます|てまいります)	今後は、他の地域でも検証を行う予定です。
+@job	close	Closing	End your talk and thank the audience.
+close_owarimasu	close	以上で発表を終わります	以上(?:で|をもちまして)、?[^。]{0,15}?(?:終わり|終了|終え)(?:ます|にします|とします|といたします|させていただきます|たいと思います|にしたいと思います|とさせていただきます)	以上で発表を終わります。
+close_goseichou	close	ご清聴ありがとうございました	ご(?:清聴|静聴)(?:いただき(?:まして)?、?)?(?:誠に|どうも)?ありがとうございま(?:した|す)	ご清聴ありがとうございました。
+close_ijou	close	以上です	(?:発表は|私からは|報告は)?以上(?:です|になります|となります|でございます)(?=。)	私からの発表は以上です。
+@job	invite	Inviting questions	Invite questions.
+invite_shitsumon	invite	ご質問がございましたら、お願いいたします	ご?質問(?:や|・|、)?(?:ご意見|コメント|ご指摘)?(?:が|等が|など|などが)?(?:あれば|ありましたら|ございましたら)	ご質問がございましたら、お願いいたします。
+@job	thank_question	Thanks for a question	Thank someone for a question or a comment.
+thankq_shitsumon	thank_question	ご質問ありがとうございます	ご質問(?:いただき(?:まして)?)?、?ありがとうございま(?:す|した)	ご質問ありがとうございます。
+thankq_shiteki	thank_question	ご指摘ありがとうございます	(?:ご指摘|コメント|ご意見|ご助言)(?:いただき(?:まして)?)?、?ありがとうございま(?:す|した)	貴重なご指摘ありがとうございます。
+@job	check_question	Checking a question	Check that you understood a question, or ask to hear it again.
+checkq_toiukoto	check_question	ご質問は〜ということでしょうか	((?:ご質問|ご指摘)(?:の趣旨|の意図)?は)、?[^。]{1,40}?(ということ(?:でしょうか|ですか|でよろしいでしょうか))	ご質問は、補正の方法についてということでしょうか。
+checkq_toiugoshitsumon	check_question	〜というご質問でしょうか	という(?:ご質問|ご指摘|ご趣旨|理解)(?:でしょうか|でよろしいでしょうか|ですね|でしょうかね)	精度はどの程度かというご質問でしょうか。
+checkq_mouichido	check_question	もう一度お願いできますでしょうか	もう一度、?[^。]{0,10}?(?:お願い(?:できます(?:でしょう)?か|します|いたします)|おっしゃっていただけ|言っていただけ)	すみません、もう一度お願いできますでしょうか。
+@job	answer	Beginning an answer	Begin your answer to a question.
+answer_ossharutoori	answer	おっしゃる通りです	おっしゃる(?:通り|とおり)(?:です|でございます|で、|、)	おっしゃる通りです。
+answer_goshitekinotoori	answer	ご指摘の通り〜	ご指摘(?:の|いただいた)(?:通り|とおり)	ご指摘の通り、この仮定には限界があります。
+answer_sonoten	answer	その点については〜	その点(?:に(?:つい|関し)て|につきまして|に関しまして)は	その点については、現在検討を進めています。
+answer_ketsuron	answer	結論から申し上げますと	結論から(?:言う|申し上げる|言います|申し上げます|申します)と	結論から申し上げますと、影響は小さいと考えています。
+@job	concede	Conceding a point	Grant a point before you answer it.
+concede_tashikani	concede	確かに〜ですが	(確かに|たしかに)、?[^。]{1,40}?((?:です|ます|ません|でした|ました)が、|けれども、|けれど、|ものの、)	確かに計算時間は増えますが、精度の向上がそれを上回ります。
+@job	dont_know	Not knowing	Admit that you do not know, or have not looked into it yet.
+dontknow_shirabete	dont_know	そこまでは調べておりません	(?:そこまでは|その点は|まだ|現時点では|現段階では|今のところ)、?[^。]{0,20}?(?:調べ(?:て|られて)|検討(?:して|できて)|確認(?:して|できて)|分かって|わかって|把握(?:して|できて)|解析(?:して|できて))(?:いません|おりません|いないです|いない状況です)	申し訳ありませんが、そこまでは調べておりません。
+dontknow_kongo	dont_know	今後検討したいと思います	今後、?[^。]{0,12}?検討(?:し|させて)(?:たい|いただきたい|ていきたい)と(?:思います|考えています|考えております)	その点は今後検討したいと思います。
+dontknow_mochikaette	dont_know	持ち帰って確認します	(?:持ち帰って|後ほど|後日)、?[^。]{0,10}?(?:確認|検討|回答|お答え|ご連絡)(?:します|いたします|させていただきます|したいと思います)	正確な値は、持ち帰って確認いたします。

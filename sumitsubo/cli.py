@@ -1,9 +1,9 @@
-"""Command line: profile, setup, serve, paper, deck, sync, card-setup, add, status, score, export-anki, pack, glossary, pairs, priority, say, talk, families, contrast, frequency, import, level."""
+"""Command line: profile, setup, serve, paper, deck, sync, card-setup, add, status, score, export-anki, pack, glossary, pairs, priority, say, talk, families, grammar, phrases, contrast, frequency, import, level."""
 import argparse
 import json
 from pathlib import Path
 
-from . import analyze, cards, config, db, dictdata, families, frequency, imports, ingest, memory, say
+from . import analyze, cards, config, db, dictdata, families, frequency, imports, ingest, memory, patterns, say
 
 
 def _engine():
@@ -67,7 +67,7 @@ def main(argv=None):
     s.add_argument("out")
     s.add_argument("--source", type=int, action="append", help="source number (see status); repeat for several")
     s.add_argument("--tag", action="append", help="include every source with this tag; repeat for several")
-    s.add_argument("--kind", action="append", choices=["word", "listen", "kanji", "colloc", "produce"], help="only these card kinds (produce: the \"say it\" cards)")
+    s.add_argument("--kind", action="append", choices=["word", "listen", "kanji", "colloc", "produce", "grammar"], help="only these card kinds (produce: the \"say it\" cards)")
     s.add_argument("--deck", default="Sumitsubo", help="name of the Anki deck (default: Sumitsubo)")
     s.add_argument("--one-deck", action="store_true", help="put everything in one deck instead of a sub-deck per source")
     s.add_argument("--mature", action="store_true", help="also write mature cards (in Anki they would start as new)")
@@ -87,6 +87,12 @@ def main(argv=None):
     s.add_argument("--off", action="store_true", help="it is no longer one")
     s = sub.add_parser("families", help="list the word families of your sources, or the one a block or a word is in")
     s.add_argument("block", nargs="?", default="")
+    s = sub.add_parser("grammar", help="the grammar list of a source: the patterns it uses, how often, with a sentence of its own")
+    s.add_argument("source", type=int), s.add_argument("--pin", metavar="ID", action="append", default=[], help="make this pattern a card")
+    s.add_argument("--unpin", metavar="ID", action="append", default=[], help="take its card away")
+    s = sub.add_parser("phrases", help="the set phrases of talks by the job each does, and how often your sources use them")
+    s.add_argument("--say", metavar="ID", action="append", default=[], help="mark this phrase as one you need to say")
+    s.add_argument("--off", metavar="ID", action="append", default=[], help="take the mark back")
     sub.add_parser("contrast", help="list the contrast cards")
     s = sub.add_parser("frequency", help="load a word frequency list; without a file, download Jiten's once")
     s.add_argument("file", nargs="?", help="a CSV file or a frequency dictionary in Yomitan format (.zip)")
@@ -336,6 +342,36 @@ def main(argv=None):
             else:
                 left = f"; {f['days']} days left" + (f", {f['pace']} to start each day" if f["pace"] else "") if f["days"] is not None and f["days"] > 0 else ""
                 print(f"{src['title']}: a talk you will give. {f['words']} words to say, {f['started']} started, {f['pct']}% sayable today{left}.")
+    elif a.cmd == "grammar":
+        with db.session() as con:
+            analyze.rebuild_cards(con) if patterns.scan(con) else None
+            for pid, on in [(p, True) for p in a.pin] + [(p, False) for p in a.unpin]:
+                if pid not in patterns.grammar():
+                    raise SystemExit(f"There is no pattern {pid}. The ids are in the first column of the list.")
+                patterns.pin(con, pid, on, a.source)
+            if a.pin or a.unpin:
+                analyze.rebuild_cards(con)
+            rows = patterns.grammar_list(con, a.source, shown=1)
+            for g in rows:
+                print(f"{g['id']:18} {g['n']:4}x  {g['shown']}  [{g['register']}]{'  (card)' if g['pinned'] else ''}\n{'':26}{g['text']}")
+                for x in g["sentences"]:
+                    print(f"{'':26}" + "".join(f"[{t}]" if on else t for t, on in x["pieces"]))
+            print(f"{len(rows)} patterns." if rows else "None of the listed patterns was found in this source.")
+    elif a.cmd == "phrases":
+        with db.session() as con:
+            analyze.rebuild_cards(con) if patterns.scan(con) else None
+            for pid, on in [(p, True) for p in a.say] + [(p, False) for p in a.off]:
+                if pid not in patterns.phrases():
+                    raise SystemExit(f"There is no phrase {pid}. The ids are in the first column of the list.")
+                item = patterns.phrase_item(con, pid, create=on)
+                if item:
+                    say.mark(con, item, on)
+            if a.say or a.off:
+                analyze.rebuild_cards(con)
+            for j in patterns.phrase_list(con):
+                print(f"{j['name']}: {j['prompt']}")
+                for p in j["phrases"]:
+                    print(f"  {p['id']:24} {(str(p['n']) + 'x') if p['n'] else '':>5}  {p['shown']}{'   (to say)' if p['said'] else ''}")
     elif a.cmd == "families":
         with db.session() as con:
             rows, total = families.listing(con, 40 if not a.block else 10**6, 0, a.block)

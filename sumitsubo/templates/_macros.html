@@ -31,7 +31,7 @@
     {% if c.kind == 'colloc' %}<div class="ja">{{ c.parts[0] }}<b class="hidden" title="Hidden on the front of the card: what goes here?">{{ c.parts[1] }}</b>{{ c.parts[2] }}{{ reg(c.sentences[0].register if c.sentences else None) }}</div>
       {% if c.hint %}<div class="small mute">On the front until the card is mature: &ldquo;{{ c.hint }}&rdquo;</div>{% endif %}
     {% else %}<div class="ja">{{ c.parts[0] }}<b>{{ c.parts[1] }}</b>{{ c.parts[2] }}{{ reg(c.sentences[0].register if c.sentences else None) }}</div>{% endif %}
-    <div><span class="target">{{ c.lemma }}</span>【{{ c.reading }}】 <span class="mute small">{{ c.gloss }}</span>{% if c.custom %} <span class="tag">glossary</span>{% endif %}{% if c.register %} <span class="tag" title="How this word is marked in the dictionary">{{ c.register }}</span>{% endif %}</div>
+    <div><span class="target">{{ c.lemma }}</span>{% if c.reading %}【{{ c.reading }}】{% endif %} <span class="mute small">{{ c.gloss }}</span>{% if c.custom %} <span class="tag">glossary</span>{% endif %}{% if c.register %} <span class="tag" title="How this word is marked in the dictionary">{{ c.register }}</span>{% endif %}</div>
     {% if c.sentences|length > 1 %}<details class="small" style="margin-top:.2rem"><summary class="mute">{{ c.sentences|length - 1 }} more sentence{{ 's' if c.sentences|length > 2 }}, shown in turn at review</summary>
       {% for x in c.sentences[1:] %}<div class="row" style="margin:.35rem 0;gap:.5rem;flex-wrap:nowrap;align-items:flex-start"><span class="ja grow" style="font-size:1rem">{{ x.parts[0] }}<b>{{ x.parts[1] }}</b>{{ x.parts[2] }}{{ reg(x.register) }}{% if x.source_id != c.source_id %} <span class="mute small">{{ x.source }}</span>{% endif %}</span>
         {% if x.clip %}<audio controls preload="none" src="/clip/{{ x.id }}" style="max-width:150px"></audio>{% endif %}<button class="tiny" onclick="badSentence({{ x.id }}, this)">Bad</button></div>{% endfor %}</details>{% endif %}
@@ -55,7 +55,7 @@
 <a class="lrow{{ ' on' if on }}" data-item="{{ c.item_id }}" href="/cards?sel={{ c.id }}&source={{ c.source_id }}&state=all" style="grid-template-columns:86px minmax(0,1.6fr) minmax(0,1fr) 70px">
   <span class="small mute lcell">{{ c.label }}</span>
   <span class="cut ja lcell">{% if c.kind == 'kanji' %}{{ c.lemma }}{% for w in c.words %}　{{ w.lemma }}{% endfor %}{% elif c.kind in ('colloc', 'produce') %}{{ c.parts[0] }}<b class="hidden">{{ c.parts[1] }}</b>{{ c.parts[2] }}{% if c.kind == 'produce' and not c.sentence %}{{ c.prompt }}{% endif %}{% else %}{{ c.parts[0] }}<b>{{ c.parts[1] }}</b>{{ c.parts[2] }}{% endif %}</span>
-  <span class="cut lcell"><b style="color:var(--fg)">{{ c.lemma }}【{{ c.reading }}】</b> <span class="mute small">{{ c.gloss }}</span></span>
+  <span class="cut lcell"><b style="color:var(--fg)">{{ c.lemma }}{% if c.reading %}【{{ c.reading }}】{% endif %}</b> <span class="mute small">{{ c.gloss }}</span></span>
   <span style="text-align:right" class="acts">{{ chip(c) }}</span>
 </a>
 {% endmacro %}

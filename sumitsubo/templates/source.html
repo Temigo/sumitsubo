@@ -45,13 +45,14 @@ p.{{ p.n }} &middot; {% if p.status == 'ok' %}{{ p.conf|round|int }}/100, {{ p.l
   <a class="{{ 'on' if show == 'cards' }}" href="?show=cards">Cards to learn {{ tabs.cards|num }}</a>
   <a class="{{ 'on' if show == 'known' }}" href="?show=known">Known words {{ tabs.known|num }}</a>
   <a class="{{ 'on' if show == 'stack' }}" href="?show=stack">Started elsewhere {{ tabs.stack|num }}</a>
+  <a class="{{ 'on' if show == 'grammar' }}" href="?show=grammar">Grammar {{ tabs.grammar|num }}</a>
   <a class="{{ 'on' if show == 'text' }}" href="?show=text">Text {{ tabs.text|num }}</a>
   <a class="{{ 'on' if show == 'unknown' }}" href="?show=unknown">Not in the dictionary {{ tabs.unknown|num }}</a>
 </nav>
 {% if show == 'cards' %}
   <div class="row small">
     <a class="tag" style="{{ 'color:var(--fg);border-color:var(--fg)' if not kind }}" href="?show=cards{{ q }}">All kinds</a>
-    {% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('produce', 'Say it')] %}<a class="tag" style="{{ 'color:var(--fg);border-color:var(--fg)' if kind == val }}" href="?show=cards&kind={{ val }}{{ q }}">{{ label }} {{ counts.get(val, 0)|num }}</a>{% endfor %}
+    {% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('produce', 'Say it'), ('grammar', 'Grammar')] %}<a class="tag" style="{{ 'color:var(--fg);border-color:var(--fg)' if kind == val }}" href="?show=cards&kind={{ val }}{{ q }}">{{ label }} {{ counts.get(val, 0)|num }}</a>{% endfor %}
     <span class="grow"></span>{% if all %}<a href="?show=cards{{ '&kind=' ~ kind if kind }}">Hide mature cards</a>{% else %}<a href="?show=cards&all=1{{ '&kind=' ~ kind if kind }}">Include {{ n_mature|num }} mature cards</a>{% endif %}
   </div>
   {% if cards %}<section class="list">{% for c in cards %}{{ m.cardline(c) }}{% endfor %}</section>{% else %}<div class="box mute">No cards of this kind.</div>{% endif %}
@@ -64,8 +65,16 @@ p.{{ p.n }} &middot; {% if p.status == 'ok' %}{{ p.conf|round|int }}/100, {{ p.l
 {% elif show == 'text' %}
   <section class="list">{% for x in sentences %}<div class="lrow" style="grid-template-columns:90px minmax(0,1fr) auto;align-items:start"><span class="small mute">{{ x.location }}</span><span class="ja">{{ x.text }}</span>
     <span>{% if x.clip %}<audio controls preload="none" src="/clip/{{ x.id }}"></audio>{% endif %}</span></div>{% endfor %}</section>
+{% elif show == 'grammar' %}
+  {% if grammar %}<section class="list">{% for g in grammar %}
+  <div class="lrow" style="grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 50px 110px;align-items:start;padding-top:10px;padding-bottom:10px">
+    <span><b class="ja" style="color:var(--fg)">{{ g.shown }}</b> <span class="tag">{{ g.register }}</span><span class="small mute" style="display:block">{{ g.text }}</span></span>
+    <span class="ja">{% for x in g.sentences %}<span style="display:block">{% for t, on in x.pieces %}{% if on %}<b>{{ t }}</b>{% else %}{{ t }}{% endif %}{% endfor %}</span>{% endfor %}</span>
+    <span class="pct">{{ g.n }}&times;</span>
+    <span class="acts" style="text-align:right"><button class="tiny" style="white-space:nowrap" onclick="setPin('{{ g.id }}', {{ 'false' if g.pinned else 'true' }}, {{ s.id }})">{{ 'Remove card' if g.pinned else 'Make a card' }}</button></span>
+  </div>{% endfor %}</section>{% else %}<div class="box mute">None of the listed patterns was found in this source.</div>{% endif %}
 {% elif show == 'unknown' %}
   {% if unverified %}<div class="box ja">{% for u in unverified %}{{ u.form }} <span class="mute small">{{ u.n }}&times;</span>{% if not loop.last %}　{% endif %}{% endfor %}</div>{% else %}<div class="box mute">None.</div>{% endif %}
 {% endif %}
-{% if show != 'unknown' %}{{ m.pages(pager) }}{% endif %}
+{% if show not in ('unknown', 'grammar') %}{{ m.pages(pager) }}{% endif %}
 {% endblock %}

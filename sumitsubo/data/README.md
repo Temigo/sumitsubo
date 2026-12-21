@@ -10,3 +10,12 @@ file has not been checked; confirm it before publishing Sumitsubo more widely.
 (https://www.tanos.co.uk/jlpt/; see that site for the terms he shares them under), taken
 from the `kanji-lists` package (MIT). The lists are unofficial: no official list has existed
 since 2010.
+
+## grammar.tsv, phrases.tsv
+
+Written for Sumitsubo and licensed like it (GPL-3.0-or-later): patterns of written and formal
+Japanese with a line of explanation each, and set phrases of talks grouped by the job they do.
+Each line carries a regular expression and an example that the tests check it against. The format
+is described at the top of each file. Corrections and additions are welcome; an explanation should
+be your own wording, not copied from a grammar dictionary.
+

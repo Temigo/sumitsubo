@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}
+{% block title %}Phrases · Sumitsubo{% endblock %}
+{% block main %}
+<div class="toolbar"><h1>Phrases</h1><a class="btn" href="/cards?kind=produce&state=all">Say it cards</a><a class="btn" href="/cards">Cards</a></div>
+{% for j in jobs %}
+<section class="list" style="margin-bottom:14px">
+  <div class="lrow" style="grid-template-columns:minmax(0,1fr) 60px"><span><b>{{ j.name }}</b> <span class="small mute">{{ j.prompt }}</span></span><span class="pct">{% if j.n %}{{ j.n }}&times;{% endif %}</span></div>
+  {% for p in j.phrases %}
+  <div class="lrow" style="grid-template-columns:24px minmax(0,1fr) minmax(0,1.5fr) 60px;align-items:start">
+    <input type="checkbox" {{ 'checked' if p.said }} onchange="setPhrase('{{ p.id }}', this.checked)" aria-label="I need to say this" title="I need to say this" style="width:16px;height:16px;margin-top:4px">
+    <span class="ja"><b style="color:var(--fg)">{{ p.shown }}</b></span>
+    <span class="ja">{% if p.sentence %}{% for t, on in p.sentence.pieces %}{% if on %}<b>{{ t }}</b>{% else %}{{ t }}{% endif %}{% endfor %}<span class="small mute" style="display:block">{{ p.sentence.source }}</span>{% else %}<span class="mute">{{ p.example }}</span><span class="small mute" style="display:block">an example, not from your sources</span>{% endif %}</span>
+    <span class="pct">{% if p.n %}{{ p.n }}&times;{% endif %}</span>
+  </div>{% endfor %}
+</section>{% endfor %}
+{% endblock %}

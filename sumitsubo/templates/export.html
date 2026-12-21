@@ -6,7 +6,7 @@
   <div class="label">Anki deck</div>
   {% if export_tags %}<div><div class="small mute">Tags</div>{% for t in export_tags %}<label class="pick"><input type="checkbox" name="tag" value="{{ t }}" {{ 'checked' if t == tag }}> {{ t }}</label>{% endfor %}</div>{% endif %}
   <div><div class="small mute">Sources (none ticked: all)</div>{% for s in sources %}<label class="pick"><input type="checkbox" name="source" value="{{ s.id }}" {{ 'checked' if s.id == source }}> {{ s.title }} <span class="mute small">{{ s.n }}</span></label>{% endfor %}</div>
-  <div><div class="small mute">Kinds</div>{% for val, label in [('word', 'Word'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('kanji', 'Kanji'), ('produce', 'Say it')] %}<label class="pick"><input type="checkbox" name="kind" value="{{ val }}" checked> {{ label }}</label>{% endfor %}
+  <div><div class="small mute">Kinds</div>{% for val, label in [('word', 'Word'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('kanji', 'Kanji'), ('produce', 'Say it'), ('grammar', 'Grammar')] %}<label class="pick"><input type="checkbox" name="kind" value="{{ val }}" checked> {{ label }}</label>{% endfor %}
     <label class="pick"><input type="checkbox" name="mature" value="1"> Include mature cards</label></div>
   <label class="row"><input type="checkbox" name="progress" value="1" checked style="width:16px;height:16px"> With my progress</label>
   <div class="row"><label class="field" style="max-width:16rem">Deck name<input type="text" name="deck" value="Sumitsubo"></label>

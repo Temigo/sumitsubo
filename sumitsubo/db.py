@@ -98,6 +98,16 @@ CREATE TABLE IF NOT EXISTS say(item_id INTEGER PRIMARY KEY, ts REAL, origin TEXT
 -- on 率. shape: suffix, prefix or word (a block that is itself a word, as 散乱 in 後方散乱).
 CREATE TABLE IF NOT EXISTS families(block TEXT, shape TEXT, item_id INT, PRIMARY KEY(block, shape, item_id));
 CREATE INDEX IF NOT EXISTS families_item ON families(item_id);
+-- Where the grammar patterns (kind 'g') and the set phrases (kind 'p') of the program's lists are
+-- found in your sentences (patterns.py). start, stop: the span in the sentence's text; chunks: the
+-- fixed parts of the pattern, as "a-b,c-d"; n: how many times it is in the sentence. hits_done says
+-- with which lists, and at what state, each source was last looked through.
+-- A pinned pattern is an item of kind 'grammar' (key: its id) with a card of kind 'grammar'; a
+-- phrase marked as one to say is an item of kind 'phrase' with a card of kind 'produce'.
+CREATE TABLE IF NOT EXISTS hits(kind TEXT, pid TEXT, sentence_id INT, source_id INT, start INT, stop INT, chunks TEXT, n INT,
+  PRIMARY KEY(kind, pid, sentence_id));
+CREATE INDEX IF NOT EXISTS hits_source ON hits(source_id, kind);
+CREATE TABLE IF NOT EXISTS hits_done(source_id INTEGER PRIMARY KEY, mark TEXT);
 -- Progress brought in from Anki, Renshuu or a list (imports.py). A batch is one upload or fetch,
 -- kept as a snapshot file; each of its decks has its own choice (mode: skip, progress, studied,
 -- all). import_items records the memory state each deck brings for an item, so removing or
