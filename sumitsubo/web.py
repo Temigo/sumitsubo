@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Query, Request, UploadFile
 import segno
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from . import analyze, ankiminer, cards, config, contrast, db, dictdata, families, frequency, grammardict, imports, ingest, memory, ndl, ocr, pages, pagebook, patterns, say
@@ -347,7 +347,7 @@ def _progress(sid: int) -> dict:
 
 
 @app.get("/source/{sid}", response_class=HTMLResponse)
-def source(request: Request, sid: int, kind: str = "", show: str = "cards", all: int = 0, p: int = 1):
+def source(request: Request, sid: int, kind: str = "", show: str = "cards", all: int = 0, p: int = 1, note: str = ""):
     with db.session() as con:
         s = con.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
         if not s:
@@ -390,7 +390,15 @@ def source(request: Request, sid: int, kind: str = "", show: str = "cards", all:
         order = json.loads(s["options"] or "{}").get("pages", [])
         photos = sorted(pages.listing(con, sid), key=lambda r: order.index(r["id"]) if r["id"] in order else 10**6)
         photos = [r | dict(n=order.index(r["id"]) + 1 if r["id"] in order else 0) for r in photos]
-    return page(request, "source.html", photos=photos, s=s, cov=cov, added=analyze.normalise_score(json.loads(s["added_score"])) if s["added_score"] else None,
+    from . import covers  # noqa: PLC0415
+    book = config.resolve(s["book"]) if s["book"] else None
+    has_cover = bool(book and book.suffix.lower() == ".epub" and covers.has(book))
+    own_cover = False
+    if has_cover:
+        import zipfile  # noqa: PLC0415
+        with zipfile.ZipFile(book) as z:
+            own_cover = any(n.endswith(covers.NAME) for n in z.namelist())
+    return page(request, "source.html", note=note[:300], has_cover=has_cover, own_cover=own_cover, photos=photos, s=s, cov=cov, added=analyze.normalise_score(json.loads(s["added_score"])) if s["added_score"] else None,
                 all=all, n_mature=n_mature, when=when, talk=talk, priorities=analyze.PRIORITY, tabs=tabs,
                 pager=dict(page=max(1, p), pages=max(1, -(-rows // PER_PAGE)), rows=rows, first=start + 1, last=min(rows, start + PER_PAGE),
                            link=f"?show={show}" + (f"&kind={kind}" if kind else "") + ("&all=1" if all else "")),
@@ -624,6 +632,35 @@ def source_edit(request: Request, sid: int, title: str = Form(""), tags: str = F
         con.execute("UPDATE sources SET series=? WHERE id=?", (series.strip(), sid))
         db.set_tags(con, sid, tags)
     return back(request)
+
+
+@app.post("/source/{sid}/cover")
+async def source_cover(sid: int, picture: UploadFile | None = File(None)):
+    """A cover for the book of a source: the picture sent, or one set from its title."""
+    from . import covers  # noqa: PLC0415
+    data = await picture.read() if picture is not None and picture.filename else None
+    with db.session() as con:
+        try:
+            covers.set_for(con, sid, data or None)
+            msg = "The book has its cover. It goes to the reader at the next sync."
+        except (ValueError, OSError) as e:
+            msg = str(e) if isinstance(e, ValueError) else "That picture could not be read."
+    return RedirectResponse(f"/source/{sid}?note=" + urllib.parse.quote(msg), status_code=303)
+
+
+@app.get("/source/{sid}/cover")
+def source_cover_show(sid: int):
+    from . import covers  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+    with db.session() as con:
+        s = con.execute("SELECT book FROM sources WHERE id=?", (sid,)).fetchone()
+    p = config.resolve(s["book"]) if s and s["book"] else None
+    try:
+        with zipfile.ZipFile(p) as z:
+            name = next(n for n in z.namelist() if n.endswith(covers.NAME))
+            return Response(z.read(name), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    except (TypeError, OSError, StopIteration, zipfile.BadZipFile):
+        return Response(status_code=404)
 
 
 @app.post("/source/{sid}/delete")

@@ -2384,11 +2384,48 @@ def test_grammar_lists_and_phrases(eng, tmp_path):
         kinds = {c[0]: struct.unpack("<QIiffiiHHBBBBiiIB3x", raw[20 + 56 * i:76 + 56 * i])[9] for i, c in enumerate(lines)}
         assert kinds[gl[0][0]] == 6 and kinds[nx[0]] == 5
         rows = [l.split("\t") for l in (out / "deck" / "grammar" / f"{sid}.tsv").read_text(encoding="utf-8").splitlines()]
-        assert all(len(r) == 5 and r[1].isdigit() and r[2] in patterns.REGISTERS for r in rows)
+        assert all(len(r) == 7 and r[1].isdigit() and r[2] in patterns.REGISTERS and r[5] in patterns.grammar() for r in rows)
+        assert [r[5] for r in rows if r[6] == "1"] == ["monono"]
         assert [int(r[1]) for r in rows] == sorted((int(r[1]) for r in rows), reverse=True)
         mo = next(r for r in rows if r[0] == "〜ものの")
         assert mo[3].startswith("although") and mo[4] == "傾向は見られる\x01ものの\x02、統計的に有意であるとは限らない。"
         assert "\x01ば\x02多い\x01ほど\x02" in next(r for r in rows if r[0] == "〜ば〜ほど")[4]
+
+        # ---- the phrase list for the reader, and the larger type of the kanji card's front
+        ph = [l.split("\t") for l in (out / "deck" / "phrases.tsv").read_text(encoding="utf-8").splitlines()]
+        assert ph[0][0] == "@" and len(ph[0]) == 3 and ["@", "Next topic", "Move on to the next topic."] in ph or any(r[0] == "@" and r[2] == "Move on to the next topic." for r in ph)
+        row = next(r for r in ph if r[0] != "@" and r[1] == "次に〜について説明します")
+        assert len(row) == 5 and int(row[2]) >= 1 and row[3] == "1" and "\x01次に\x02" in row[4]
+        assert next(r for r in ph if r[0] == "later_nochihodo")[3] == ""
+        assert sum(1 for r in ph if r[0] != "@") == len(patterns.phrases())
+        big, big2 = (out / "deck" / "big.bin").read_bytes(), (out / "deck" / "big2.bin").read_bytes()
+        assert bool(big) == bool(big2) and (not big2 or (big2[:4] == b"SBG2" and struct.unpack("<H", big2[4:6])[0] == device.BIG_FRONT_EM))
+
+        # ---- asked for on the reader: a pattern to be a card, a phrase to say, and both taken back; each line once
+        asked = tmp_path / device.MARKS
+        asked.parent.mkdir(parents=True, exist_ok=True)
+        d0 = device.day(db.now())
+        asked.write_text(f"{d0},g,ba_hodo,1\n{d0},p,later_nochihodo,1\n{d0},g,nothing_such,1\n", encoding="utf-8")
+        device.sync_folder(con, tmp_path)
+        assert "ba_hodo" in patterns.pinned(con) and con.execute("SELECT 1 FROM cards c JOIN items i ON i.id=c.item_id WHERE c.kind='grammar' AND i.key='ba_hodo'").fetchone()
+        li = patterns.phrase_item(con, "later_nochihodo", create=False)
+        assert li and con.execute("SELECT 1 FROM say WHERE item_id=? AND off=0", (li,)).fetchone()
+        assert "marks_lines=3" in (out / "deck" / "deck.ini").read_text(encoding="utf-8")
+        rows2 = [l.split("\t") for l in (out / "deck" / "grammar" / f"{sid}.tsv").read_text(encoding="utf-8").splitlines()]
+        assert sorted(r[5] for r in rows2 if r[6] == "1") == ["ba_hodo", "monono"]
+        patterns.pin(con, "ba_hodo", True)                     # on the desktop since; the same lines are not acted on again
+        device.sync_folder(con, tmp_path)
+        with open(asked, "a", encoding="utf-8") as fh:
+            fh.write(f"{d0},g,ba_hodo,0\n{d0},p,later_nochihodo,0\n")
+        device.sync_folder(con, tmp_path)
+        assert "ba_hodo" not in patterns.pinned(con) and "monono" in patterns.pinned(con)
+        assert not con.execute("SELECT 1 FROM say WHERE item_id=? AND off=0", (li,)).fetchone()
+        asked.write_text(f"{d0},g,ba_hodo,1\n", encoding="utf-8")     # a shorter file is another card's: read from its start
+        device.sync_folder(con, tmp_path)
+        assert "ba_hodo" in patterns.pinned(con)
+        patterns.pin(con, "ba_hodo", False)
+        analyze.rebuild_cards(con)
+        asked.unlink()
 
         # ---- the reader's log: a review of the grammar card; "I know this" on it; the pin taken away
         log = tmp_path / device.LOG
@@ -2494,6 +2531,43 @@ def test_grammar_dictionary_of_your_own(eng, tmp_path):
         assert analyze.rebuild_cards(con)["grammar"] == 1
         v = cards.view(con, con.execute("SELECT * FROM cards WHERE kind='grammar'").fetchone())
         assert v["lemma"] == "〜や否や" and v["parts"][1] == "や否や"
+        # the reader is given what the dictionary says of the patterns your sources use, and loses it with the dictionary
+        from sumitsubo import device
+        _, out = device.sync_folder(con, tmp_path / "cardx")
+        ents = sorted((out / "deck" / "grammar" / "e").glob("*.txt"))
+        assert ents and all(e.stem in patterns.grammar() for e in ents)
+        text = ents[0].read_text(encoding="utf-8")
+        assert text.startswith("[試験文法辞典] ") and len(text) <= device.ENTRY_CHARS + 1 and "\t" not in text
+        # over Wi-Fi the lists and entries go into their folders, and what was asked for on the reader is read
+        import urllib.error
+        sent, made = [], []
+
+        def http(url, data=None, headers=None, timeout=60):
+            path = urllib.parse.unquote(url.split("path=")[-1].split("&")[0]) if "path=" in url else ""
+            if url.endswith("/api/status"):
+                return b'{"device": "test", "version": "0"}'
+            if "/download" in url and path == "/" + device.MARKS:
+                return f"{device.day(db.now())},g,ba_hodo,1\n".encode()
+            if "/download" in url:
+                raise urllib.error.HTTPError(url, 404, "none", None, None)
+            if "/mkdir" in url:
+                q = urllib.parse.parse_qs(data.decode())
+                made.append(q["path"][0].rstrip("/") + "/" + q["name"][0])
+            elif "/upload" in url:
+                sent.append(path + "/" + re.search(rb'filename="([^"]+)"', data).group(1).decode())
+            return b"[]"
+        real, device._http = device._http, http
+        try:
+            db.set_setting(con, "device_marks_lines", 0)
+            device.sync_wifi(con, "http://reader.test", say=lambda *_: None)
+        finally:
+            device._http = real
+        assert "/sumitsubo/deck/grammar" in made and "/sumitsubo/deck/grammar/e" in made and made.index("/sumitsubo/deck/grammar") < made.index("/sumitsubo/deck/grammar/e")
+        assert f"/sumitsubo/deck/grammar/{sid}.tsv" in sent and f"/sumitsubo/deck/grammar/e/{ents[0].name}" in sent
+        assert "/sumitsubo/deck/phrases.tsv" in sent and "/sumitsubo/deck/cards.tsv" in sent
+        assert "ba_hodo" in patterns.pinned(con)
+        patterns.pin(con, "ba_hodo", False)
+        analyze.rebuild_cards(con)
     from fastapi.testclient import TestClient
 
     from sumitsubo import web
@@ -2520,4 +2594,73 @@ def test_grammar_dictionary_of_your_own(eng, tmp_path):
         assert pid not in patterns.grammar() and not con.execute("SELECT 1 FROM cards WHERE kind='grammar'").fetchone()
         assert grammardict.loaded() == [] and grammardict.links() == {} and grammardict.candidates(con) == []
         assert all("more" in r and r["more"] == [] for r in patterns.grammar_list(con, sid))
+        _, out = device.sync_folder(con, tmp_path / "cardx")
+        assert not list((out / "deck" / "grammar" / "e").glob("*.txt"))
 
+
+def test_a_cover_for_a_book(eng, tmp_path):
+    """A book for the reader gets a cover: a picture of yours, or one set from its title. The EPUB
+    names it both ways a reader looks for, a cover it had is replaced, and a file of yours outside
+    the data folder is not touched."""
+    import io
+    import re
+    import zipfile
+
+    from PIL import Image
+
+    from sumitsubo import aozora, config, covers, device
+    book = aozora.parse_text("吾輩は猫である\n夏目漱石\n\n-------\n記号\n-------\n\n　吾輩は猫である。名前はまだ無い。\n")
+    mine = aozora.to_epub(book, tmp_path / "mine" / "neko.epub")
+    before = mine.read_bytes()
+    assert not covers.has(mine)
+    with db.session() as con:
+        sid = con.execute("INSERT INTO sources(kind, origin, title, status, added, options, book, to_reader) VALUES('file','neko.epub','猫','done',?,'{}',?,1)",
+                          (db.now(), str(mine))).lastrowid
+        buf = io.BytesIO()
+        Image.new("RGBA", (1200, 1000), (200, 30, 30, 128)).save(buf, "PNG")
+        p = covers.set_for(con, sid, buf.getvalue())
+        assert mine.read_bytes() == before and p != mine and config.data_dir() in p.parents          # the copy was changed
+        assert config.resolve(con.execute("SELECT book FROM sources WHERE id=?", (sid,)).fetchone()[0]) == p and covers.has(p)
+        with zipfile.ZipFile(p) as z:
+            assert z.namelist()[0] == "mimetype" and z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED and z.testzip() is None
+            opf = z.read("OEBPS/content.opf").decode()
+            im = Image.open(io.BytesIO(z.read("OEBPS/" + covers.NAME)))
+            assert im.format == "JPEG" and im.size == (600, 500) and not im.info.get("progressive")
+        assert opf.count('name="cover"') == 1 and opf.count("cover-image") == 1 and f'<meta name="cover" content="{covers.ITEM}"/>' in opf
+        assert re.search(r"<metadata.*name=\"cover\".*</metadata>.*<manifest>.*cover-image.*</manifest>", opf, re.S)
+        assert [b.name for b in device.books(con)] == ["neko.epub"]
+        font = device.big_font(con)
+        if font:                                              # set from the title, in place of the picture
+            covers.set_for(con, sid)
+            with zipfile.ZipFile(p) as z:
+                opf = z.read("OEBPS/content.opf").decode()
+                im = Image.open(io.BytesIO(z.read("OEBPS/" + covers.NAME)))
+                assert im.size == (covers.W, covers.H) and sum(1 for n in z.namelist() if n.endswith(covers.NAME)) == 1
+            assert opf.count('name="cover"') == 1 and opf.count("cover-image") == 1
+            assert covers.make("A Long Title In Latin Letters", "Somebody", font)[:2] == b"\xff\xd8"
+        assert covers.make("題", "", None) is None
+        txt = con.execute("INSERT INTO sources(kind, origin, title, status, added, options, book) VALUES('file','a.txt','文','done',?,'{}',?)",
+                          (db.now(), str(tmp_path / "a.txt"))).lastrowid
+        (tmp_path / "a.txt").write_text("文。", encoding="utf-8")
+        try:
+            covers.set_for(con, txt)
+            raise AssertionError("a text file took a cover")
+        except ValueError:
+            pass
+    from fastapi.testclient import TestClient
+
+    from sumitsubo import web
+    with TestClient(web.app) as c:
+        page = c.get(f"/source/{sid}").text
+        assert "Use a picture" in page and "Set one from the title" in page and ">Cover<" in page
+        assert "Use a picture" not in c.get(f"/source/{txt}").text
+        buf = io.BytesIO()
+        Image.new("RGB", (300, 450), "white").save(buf, "JPEG")
+        r = c.post(f"/source/{sid}/cover", files=dict(picture=("c.jpg", buf.getvalue(), "image/jpeg")), follow_redirects=False)
+        assert r.status_code == 303 and "has its cover" in urllib.parse.unquote(r.headers["location"])
+        shown = c.get(f"/source/{sid}/cover")
+        assert shown.status_code == 200 and Image.open(io.BytesIO(shown.content)).size == (300, 450)
+        r = c.post(f"/source/{sid}/cover", files=dict(picture=("c.jpg", b"not a picture", "image/jpeg")), follow_redirects=False)
+        assert "could not be read" in urllib.parse.unquote(r.headers["location"])
+    with db.session() as con:
+        con.execute("DELETE FROM sources WHERE id IN (?,?)", (sid, txt))

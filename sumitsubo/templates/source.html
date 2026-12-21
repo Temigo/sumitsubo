@@ -15,7 +15,12 @@
     </div>
     {% if s.book %}<form class="row" method="post" action="/source/{{ s.id }}/reader">
       <label class="row"><input type="checkbox" name="on" value="1" {{ 'checked' if s.to_reader }} onchange="this.form.submit()" style="width:16px;height:16px"> Send to the reader</label>
-      <a class="small" href="/source/{{ s.id }}/book">{{ 'Download the EPUB' if s.kind == 'aozora' else 'Download the file' }}</a></form>{% endif %}
+      <a class="small" href="/source/{{ s.id }}/book">{{ 'Download the EPUB' if s.kind == 'aozora' else 'Download the file' }}</a></form>
+    {% if s.book.lower().endswith('.epub') %}<form class="row" method="post" action="/source/{{ s.id }}/cover" enctype="multipart/form-data">
+      {% if own_cover %}<img src="/source/{{ s.id }}/cover" alt="The cover" style="height:72px;border:1px solid var(--line)">{% endif %}
+      <span class="small mute">{{ 'Cover' if has_cover else 'No cover' }}</span>
+      <label class="btn small" style="cursor:pointer">Use a picture<input type="file" name="picture" accept="image/*" hidden onchange="this.form.submit()"></label>
+      <button class="small">Set one from the title</button></form>{% endif %}{% endif %}
     <form id="edit" hidden class="row" method="post" action="/source/{{ s.id }}/edit">
       <label class="field">Title<input type="text" name="title" value="{{ s.title }}"></label><label class="field">Tags<input type="text" name="tags" value="{{ tags|join(', ') }}"></label>
       <label class="field">Series<input type="text" name="series" value="{{ s.series or '' }}"></label><input type="hidden" name="priority" value="{{ s.priority or 2 }}">
@@ -30,6 +35,7 @@
     {% else %}<div class="mute">{{ s.status }}{% if s.stage %}: {{ s.stage }}{% endif %}</div>{% endif %}
   </div>
 </section>
+{% if note %}<div class="note">{{ note }}</div>{% endif %}
 {% if s.kind == 'deck' %}<div class="note">Brought in from another program. Change or remove it under <a href="/imports">Imports</a>.</div>{% endif %}
 {% if paper %}<div class="note">Read from {{ paper.read }} of {{ paper.pages }} page photos (average confidence {{ paper.conf|round|int }} of 100): {{ paper.sentences }} sentences kept, {{ paper.doubtful }} left out because the reading was unsure.
 {% if paper.left_out %}<br><b>Left out, worth photographing again:</b> {% for p in paper.left_out %}page {{ p.n }} ({{ p.name }}: {{ p.why }}){{ ', ' if not loop.last }}{% endfor %}. Send the new photos to the <a href="/inbox">Inbox</a> and add them to this source.{% endif %}

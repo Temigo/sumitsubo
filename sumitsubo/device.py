@@ -28,9 +28,19 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
                   then), and contrast cards last. A reader from before 0.16 leaves P cards out.
 
     grammar/N.tsv the grammar list of source N, the most used pattern first, one a line: the pattern
-                  as shown, how many times the source uses it, its register, its explanation, and up
+                  as shown, how many times the source uses it, its register, its explanation, up
                   to two of the source's sentences (separated by \x1f, the pattern between \x01 and
-                  \x02). A source without patterns has no file.
+                  \x02), the pattern's id, and 1 when it has a card. A source without patterns has
+                  no file.
+    grammar/e/ID.txt  what your own grammar dictionaries say about pattern ID, as plain text, cut to
+                  a length the reader can hold. Only for patterns some source uses.
+    phrases.tsv   the set phrases of talks: a line "@", job, prompt for each job, then a line a
+                  phrase: id, the phrase, how often your sources use it, 1 when it is marked as one
+                  to say, a sentence of yours that uses it (marked as above).
+    big2.bin      as big.bin, larger (BIG_FRONT_EM), for the front of a kanji card.
+    The reader writes what you ask for there into sumitsubo/log/marks.csv (day, g or p, id, 1 or
+    0: a pattern to make a card of, a phrase to say); read_marks takes it in, and marks_lines in
+    deck.ini says how many of its lines the deck already answers for.
     lists.tsv     the word lists the reader's Dictionary can save a looked-up word to, one name a line
     index.bin     what the device needs to schedule, a fixed 40 bytes per card in the order of cards.tsv,
                   so that it never reads cards.tsv to find out what is due (see write_index)
@@ -48,7 +58,7 @@ import json
 import time
 from pathlib import Path
 
-from . import analyze, cards, config, contrast, db, families, memory, patterns, say
+from . import analyze, cards, config, contrast, db, families, grammardict, memory, patterns, say
 
 FORMAT = 3            # 2: index.bin and occ.bin (the device no longer holds every card in memory)
 #                       3: the index carries where each card stands now and the order of new cards; tags and series; retention
@@ -248,8 +258,8 @@ def _found(con, item_id: int) -> str:
 def write_grammar(con, root: Path) -> int:
     """The grammar list of each source, for the reader (deck/grammar/N.tsv). Returns how many sources have one."""
     folder = root / "grammar"
-    folder.mkdir(parents=True, exist_ok=True)
-    kept = set()
+    (folder / "e").mkdir(parents=True, exist_ok=True)
+    kept, used = set(), {}
     for s in con.execute("SELECT id FROM sources WHERE status='done' ORDER BY id").fetchall():
         rows = patterns.grammar_list(con, s["id"], shown=2)
         if not rows:
@@ -258,14 +268,87 @@ def write_grammar(con, root: Path) -> int:
         with open(folder / f"{s['id']}.tsv", "w", encoding="utf-8", newline="\n") as f:
             for r in rows:
                 sents = SEP.join("".join((T0 + _clean(t) + T1) if on else _clean(t) for t, on in x["pieces"]) for x in r["sentences"] if len(x["text"]) <= 160)
-                f.write("\t".join((_clean(r["shown"]), str(r["n"]), r["register"], _clean(r["text"]), sents)) + "\n")
+                f.write("\t".join((_clean(r["shown"]), str(r["n"]), r["register"], _clean(r["text"]), sents, r["id"], "1" if r["pinned"] else "")) + "\n")
+                if r["more"]:
+                    used[r["id"]] = r["more"]
     for old in folder.glob("*.tsv"):
         if old.name not in kept:
+            old.unlink()
+    # What your grammar dictionaries say of each pattern in use, as text the reader pages through.
+    entries = set()
+    for pid, more in used.items():
+        text = ""
+        for x in more:
+            piece = f"[{x['title']}] {x['head']}\n{x['text'].strip()}\n\n"
+            if text and len(text) + len(piece) > ENTRY_CHARS:
+                break
+            text += piece
+        text = "\n".join(_clean(line) for line in text[:ENTRY_CHARS].splitlines()).strip()
+        if text:
+            entries.add(f"{pid}.txt")
+            (folder / "e" / f"{pid}.txt").write_text(text + "\n", encoding="utf-8", newline="\n")
+    for old in (folder / "e").glob("*.txt"):
+        if old.name not in entries:
             old.unlink()
     return len(kept)
 
 
+def write_phrases(con, root: Path) -> int:
+    """phrases.tsv: the set phrases of talks under their jobs, for the reader to tick. Returns how many."""
+    n = 0
+    with open(root / "phrases.tsv", "w", encoding="utf-8", newline="\n") as f:
+        for job in patterns.phrase_list(con):
+            f.write("\t".join(("@", _clean(job["name"]), _clean(job["prompt"]))) + "\n")
+            for p in job["phrases"]:
+                x = p["sentence"]
+                sent = "".join((T0 + _clean(t) + T1) if on else _clean(t) for t, on in x["pieces"]) if x and sum(len(t) for t, _ in x["pieces"]) <= 160 else ""
+                f.write("\t".join((p["id"], _clean(p["shown"]), str(p["n"]), "1" if p["said"] else "", sent)) + "\n")
+                n += 1
+    return n
+
+
+MARKS = "sumitsubo/log/marks.csv"
+
+
+def read_marks(con, text: str) -> dict:
+    """Take in what was asked for on the reader (marks.csv): a pattern to be made a card or no
+    longer, a phrase to say or no longer. Each line is acted on once; a shorter file than was read
+    before is another card's, and is read from its start. Returns how many of each."""
+    lines = [x for x in text.splitlines() if x.strip()]
+    handled = int(db.setting(con, "device_marks_lines") or 0)
+    if handled > len(lines):
+        handled = 0
+    stats = dict(pinned=0, unpinned=0, phrases=0, unphrased=0)
+    for line in lines[handled:]:
+        c = line.split(",")
+        if len(c) < 4 or c[3] not in ("0", "1"):
+            continue
+        on = c[3] == "1"
+        if c[1] == "g" and c[2] in patterns.grammar():
+            patterns.pin(con, c[2], on)
+            stats["pinned" if on else "unpinned"] += 1
+        elif c[1] == "p" and c[2] in patterns.phrases():
+            item = patterns.phrase_item(con, c[2], create=on)
+            if item:
+                say.mark(con, item, on)
+                stats["phrases" if on else "unphrased"] += 1
+    db.set_setting(con, "device_marks_lines", len(lines))
+    if any(stats.values()):
+        analyze.rebuild_cards(con)
+    return stats
+
+
+def told_marks(st: dict | None) -> list[str]:
+    if not st or not any(st.values()):
+        return []
+    parts = [f"{st['pinned']} patterns made cards" if st["pinned"] else "", f"{st['unpinned']} pattern cards removed" if st["unpinned"] else "",
+             f"{st['phrases']} phrases marked to say" if st["phrases"] else "", f"{st['unphrased']} phrases no longer to say" if st["unphrased"] else ""]
+    return ["Asked for on the reader: " + ", ".join(p for p in parts if p) + "."]
+
+
 BIG_EM = 88          # pixels: the size of the word at the top of a kanji card on the reader
+BIG_FRONT_EM = 144   # and on the card's front, where it stands alone (big2.bin; the reader draws a long word smaller)
+ENTRY_CHARS = 5000   # of your dictionaries' text about one pattern, as much as the reader is given
 
 
 def big_font(con) -> tuple[str, int] | None:
@@ -292,7 +375,7 @@ def big_font(con) -> tuple[str, int] | None:
     return None
 
 
-def write_big(con, root: Path, chars: set) -> int:
+def write_big(con, root: Path, chars: set, em: int = BIG_EM, name: str = "big.bin") -> int:
     """big.bin: each character of the words shown large on kanji cards, drawn here at the size the
     reader shows it, in four levels of grey. The reader has no room to draw outlines itself, and
     enlarging its 18-point letters leaves their edges ragged. Layout: "SBG2", em and line height
@@ -301,14 +384,14 @@ def write_big(con, root: Path, chars: set) -> int:
     follows (uint16), and its pixels row by row as runs: each byte is a level (0 white to 3
     black) in its top two bits and the run's length less one in the other six. Returns how many were written (0: no font found)."""
     import struct  # noqa: PLC0415
-    out = root / "big.bin"
+    out = root / name
     found = big_font(con) if chars else None
     if not found:
         out.unlink(missing_ok=True)
         return 0
     from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
     try:
-        font = ImageFont.truetype(found[0], BIG_EM, index=found[1])
+        font = ImageFont.truetype(found[0], em, index=found[1])
     except OSError:
         out.unlink(missing_ok=True)
         return 0
@@ -336,7 +419,7 @@ def write_big(con, root: Path, chars: set) -> int:
     for cp, rec in records:
         index += struct.pack("<II", cp, head + len(body))
         body += rec
-    out.write_bytes(b"SBG2" + struct.pack("<HHI", BIG_EM, ascent + descent, len(records)) + bytes(index) + bytes(body))
+    out.write_bytes(b"SBG2" + struct.pack("<HHI", em, ascent + descent, len(records)) + bytes(index) + bytes(body))
     return len(records)
 
 
@@ -870,10 +953,13 @@ def write(con, dest: Path | None = None) -> Path:
     write_index(root, index, states, state_lines)
     (root / "lists.tsv").write_text("".join(n + "\n" for n in lookup_lists(con)), encoding="utf-8")
     write_grammar(con, root)
+    write_phrases(con, root)
     write_reader_link(con, root)
     write_big(con, root, large)
+    write_big(con, root, large, BIG_FRONT_EM, "big2.bin")
     (root / "deck.ini").write_text("\n".join(f"{k}={v}" for k, v in dict(
         format=FORMAT, written_day=day(now), cards=n, log_lines=int(db.setting(con, "device_log_lines") or 0),
+        marks_lines=int(db.setting(con, "device_marks_lines") or 0),
         daily_new=int(db.setting(con, "daily_budget") or 15),
         more_new=db.setting(con, "more_new") or "once", more_count=5,
         contrast_when=db.setting(con, "contrast_when") or "mixup", retention=f"{retention(con):.2f}",
@@ -1246,6 +1332,9 @@ def sync_folder(con, card: Path, say=lambda s: None, engine=None, force: bool = 
     import shutil  # noqa: PLC0415
     check_owner(con, _deck_ini(card), force)
     write_lookup(card, say, con=con)
+    asked = card / MARKS
+    for line in told_marks(read_marks(con, asked.read_text(encoding="utf-8", errors="replace")) if asked.exists() else None):
+        say(line)
     log = card / LOG
     stats = read_log(con, keep_log(log.read_text(encoding="utf-8", errors="replace"))) if log.exists() else None
     words = card / SAVED
@@ -1287,6 +1376,12 @@ def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None,
     except urllib.error.HTTPError as e:
         if e.code != 404:               # no deck there yet
             raise
+    try:
+        for line in told_marks(read_marks(con, _http(base + "/download?path=" + urllib.parse.quote("/" + MARKS)).decode("utf-8", "replace"))):
+            say(line)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
     stats = None
     try:
         text = _http(base + "/download?path=" + urllib.parse.quote("/" + LOG)).decode("utf-8", "replace")
@@ -1319,9 +1414,18 @@ def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None,
     with tempfile.TemporaryDirectory() as tmp:
         root = write(con, Path(tmp)) / "deck"
         mkdir("/", "sumitsubo"), mkdir("/sumitsubo", "deck")
-        for f in sorted(root.iterdir()):
+        for f in sorted(p for p in root.iterdir() if p.is_file()):
             upload(f, "/sumitsubo/deck")
             say(f"Sent {f.name} ({f.stat().st_size // 1024} KB).")
+        # The grammar lists are in folders of their own. Files a deck no longer has stay on the
+        # reader, where nothing refers to them.
+        for folder in sorted(p for p in root.rglob("*") if p.is_dir()):
+            rel = folder.relative_to(root).as_posix()
+            mkdir("/sumitsubo/deck" + ("/" + str(Path(rel).parent) if "/" in rel else ""), folder.name)
+            files = sorted(p for p in folder.iterdir() if p.is_file())
+            for f in files:
+                upload(f, "/sumitsubo/deck/" + rel)
+            say(f"Sent {rel}: {len(files)} files.")
     try:                                          # the Dictionary's word index: large, and sent only when it has changed
         theirs = _http(base + "/download?path=" + urllib.parse.quote("/" + LOOKUP + "/version"), timeout=20).decode("utf-8", "replace").strip()
     except urllib.error.HTTPError:

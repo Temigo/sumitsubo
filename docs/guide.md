@@ -142,7 +142,8 @@ changes that: once a pattern has a name, you notice it.
 - **Make a card** of the few that keep tripping you (the button on the row, or
   `sumitsubo grammar 12 --pin monono`). The card shows a sentence of yours with the pattern marked
   and asks what it says; the back names and explains it. It is scheduled like any other card.
-  *Remove card* takes it away again, with what was learned of it.
+  *Remove card* takes it away again, with what was learned of it. The reader has the same
+  button on a pattern of a source's grammar list; what you ask for there is done at the next sync.
 - **Patterns are found by their wording**, not by parsing the sentence. That is quick and needs
   nothing installed, and it is sometimes wrong: characters that spell a pattern can belong to
   something else. A pattern with a gap (〜ば〜ほど, 〜だけでなく〜も) is found when its parts are a
@@ -159,6 +160,9 @@ have, in the format made for Yomitan.
   It is kept in your data folder and nowhere else. Several can be loaded.
 - **Each pattern then shows its entries**: on a source's Grammar tab and on *Library, Cards,
   Patterns*, a line under the explanation names your dictionaries and opens what they say.
+- **The reader gets them too.** A sync writes, for each pattern your sources use, the text of its
+  entries (the first 5,000 characters) onto the reader's card, where *Dictionary* on a pattern
+  opens it. The text stays on your own card.
 - ***Patterns* also lists what the list lacks**: headwords of your dictionaries that your sources
   use, the most used first, with the dictionary's line on what each means. *Add to my list* makes
   one a pattern of your own: it is then found in every source, appears in their grammar lists
@@ -182,6 +186,8 @@ slides; these phrases are what you produce from memory.
   same job, the ones your sources use most first. Any of them is a right answer.
 - **A talk you will give marks the phrases it uses**, as it does its words, and they are asked
   first.
+- **On the reader**, *Side Down* on the Study page lists the same phrases, and Confirm ticks one.
+  The tick is read at the next sync, and the card comes back with the deck.
 - The list comes with the program (`sumitsubo/data/phrases.tsv`). It is a starting set written by
   hand, not yet drawn from your own talks.
 
@@ -390,8 +396,17 @@ Two things come out of it:
 Tick "Also send it to the reader device's library" when adding (or later, on the source's page) and
 the next `sumitsubo sync` puts the book in the `Books` folder of the device's card. The same box
 works for EPUB, text and Markdown files you add, which are sent as they are. Other kinds of source
-(videos, web articles, page photos) are not sent. A book is sent once; removing the source
-here does not remove it from the device.
+(videos, web articles, page photos) are not sent. A book is sent once, and again when its file
+changes; removing the source here does not remove it from the device.
+
+**Covers.** The reader shows the cover an EPUB names. A book made from Aozora Bunko gets one set
+from its title and author (when this computer has a Japanese font), and an EPUB of yours keeps
+its own. To give any EPUB a cover, open the source's page: *Use a picture* takes a JPEG or PNG,
+*Set one from the title* makes a plain one. Or `sumitsubo cover 12 cover.jpg`, and
+`sumitsubo cover 12` for the plain one. The change is made in Sumitsubo's copy of the book, never
+in a file of yours elsewhere, and reaches the reader at the next sync; the reader notices the new
+file and keeps your place. Text and Markdown files have no cover, and a picture book shows its
+first page.
 
 ### Picture books and graded readers (PDF)
 
@@ -597,6 +612,7 @@ sumitsubo add "https://www.youtube.com/watch?v=..." --tags "physics/detector, se
     sumitsubo grammar 12                           # the grammar list of source 12 (--pin ID makes a card of a pattern, --unpin ID removes it)
     sumitsubo grammar-dict dojg.zip                # a grammar dictionary of your own, in Yomitan format (--candidates, --adopt HEADWORD, --remove TITLE)
     sumitsubo phrases                              # set phrases of talks by job (--say ID marks one as needed, --off ID takes that back)
+    sumitsubo cover 12 cover.jpg                   # a cover for the book of source 12; without a picture, one set from its title
     sumitsubo contrast                             # list the contrast cards
     sumitsubo frequency                            # download the frequency list once, or: frequency FILE
     sumitsubo import core.apkg                     # progress from an Anki deck, with its review history

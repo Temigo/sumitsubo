@@ -85,6 +85,8 @@ def main(argv=None):
     s = sub.add_parser("talk", help="say that a source is the script of a talk you will give: its words come first and are marked as ones to say")
     s.add_argument("source", type=int), s.add_argument("--date", help="the day of the talk, as 2027-02-20")
     s.add_argument("--off", action="store_true", help="it is no longer one")
+    s = sub.add_parser("cover", help="give the book of a source a cover for the reader: a picture, or without one a cover set from its title")
+    s.add_argument("source", type=int), s.add_argument("picture", nargs="?", help="a picture file (JPEG, PNG, ...)")
     s = sub.add_parser("families", help="list the word families of your sources, or the one a block or a word is in")
     s.add_argument("block", nargs="?", default="")
     s = sub.add_parser("grammar", help="the grammar list of a source: the patterns it uses, how often, with a sentence of its own")
@@ -331,6 +333,14 @@ def main(argv=None):
                 for r in con.execute("""SELECT i.lemma, i.reading, i.gloss, s.origin FROM say s JOIN items i ON i.id=s.item_id
                                         WHERE s.off=0 ORDER BY s.ts, i.id"""):
                     print(f"  {r['lemma']}【{r['reading']}】 {say.prompt(r['gloss'])}" + ("   (from a talk)" if (r["origin"] or "").startswith("talk:") else ""))
+    elif a.cmd == "cover":
+        from . import covers  # noqa: PLC0415
+        with db.session() as con:
+            try:
+                p = covers.set_for(con, a.source, Path(a.picture).expanduser().read_bytes() if a.picture else None)
+            except (ValueError, OSError) as e:
+                raise SystemExit(str(e)) from None
+            print(f"{p.name} has its cover. It goes to the reader at the next sync.")
     elif a.cmd == "talk":
         with db.session() as con:
             src = con.execute("SELECT title FROM sources WHERE id=? AND status='done'", (a.source,)).fetchone()

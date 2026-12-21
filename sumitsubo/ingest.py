@@ -146,6 +146,15 @@ def sentences_for(src, set_stage=lambda s: None, dic=None, parser=None) -> tuple
         if src["id"]:                          # not when only scoring
             set_stage("making the book for the reader")
             out = aozora.to_epub(book, data / "books" / f"{src['id']}" / aozora.file_name(book))
+            try:                               # a cover of its title, when this computer has a Japanese font
+                from . import covers, device  # noqa: PLC0415
+                with db.session() as c2:
+                    font = device.big_font(c2)
+                picture = covers.make(book.title, book.author, font)
+                if picture:
+                    covers.put(out, picture)
+            except (OSError, ValueError):
+                pass
             updates["book"] = config.rel(out)
         if book.title and src["id"] and src["title"] == Path(urllib.parse.urlparse(origin).path).stem:
             updates["title"] = book.title + (f"（{book.author}）" if book.author else "")
