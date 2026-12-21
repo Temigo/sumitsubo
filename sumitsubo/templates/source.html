@@ -18,10 +18,14 @@
       <a class="small" href="/source/{{ s.id }}/book">{{ 'Download the EPUB' if s.kind == 'aozora' else 'Download the file' }}</a></form>{% endif %}
     <form id="edit" hidden class="row" method="post" action="/source/{{ s.id }}/edit">
       <label class="field">Title<input type="text" name="title" value="{{ s.title }}"></label><label class="field">Tags<input type="text" name="tags" value="{{ tags|join(', ') }}"></label>
-      <label class="field">Series<input type="text" name="series" value="{{ s.series or '' }}"></label><input type="hidden" name="priority" value="{{ s.priority or 2 }}"><button class="primary" style="align-self:flex-end">Save</button></form>
+      <label class="field">Series<input type="text" name="series" value="{{ s.series or '' }}"></label><input type="hidden" name="priority" value="{{ s.priority or 2 }}">
+      <label class="row" style="flex-basis:100%"><input type="checkbox" name="talk" value="1" {{ 'checked' if s.talk }} style="width:16px;height:16px"> A talk I will give
+        <input type="date" name="talk_date" value="{{ s.talk_date or '' }}" aria-label="The day of the talk" style="width:160px"></label>
+      <button class="primary" style="align-self:flex-end">Save</button></form>
   </div>
   <div style="display:flex;flex-direction:column;gap:12px">
     {% if cov %}{{ m.figures({'cov': cov, 'when': when, 'added_cov': added}, 4) }}
+    {% if talk %}<div class="row" style="align-items:baseline;gap:10px;border-top:1px solid var(--line);padding-top:12px"><span class="big">{{ talk.pct }}%</span><span class="mute">sayable today &middot; <a href="/cards?kind=produce&state=all&source={{ s.id }}">{{ talk.words|num }} words to say</a>, {{ talk.started|num }} started{% if talk.days is not none %} &middot; {% if talk.days > 0 %}{{ talk.days }} days left{% if talk.pace %}, {{ talk.pace }} a day{% endif %}{% elif talk.days == 0 %}today{% else %}given{% endif %}{% endif %}</span></div>{% endif %}
     {% elif s.status == 'error' %}<div class="err">{{ s.message }}</div>
     {% else %}<div class="mute">{{ s.status }}{% if s.stage %}: {{ s.stage }}{% endif %}</div>{% endif %}
   </div>
@@ -47,7 +51,7 @@ p.{{ p.n }} &middot; {% if p.status == 'ok' %}{{ p.conf|round|int }}/100, {{ p.l
 {% if show == 'cards' %}
   <div class="row small">
     <a class="tag" style="{{ 'color:var(--fg);border-color:var(--fg)' if not kind }}" href="?show=cards{{ q }}">All kinds</a>
-    {% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening')] %}<a class="tag" style="{{ 'color:var(--fg);border-color:var(--fg)' if kind == val }}" href="?show=cards&kind={{ val }}{{ q }}">{{ label }} {{ counts.get(val, 0)|num }}</a>{% endfor %}
+    {% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('produce', 'Say it')] %}<a class="tag" style="{{ 'color:var(--fg);border-color:var(--fg)' if kind == val }}" href="?show=cards&kind={{ val }}{{ q }}">{{ label }} {{ counts.get(val, 0)|num }}</a>{% endfor %}
     <span class="grow"></span>{% if all %}<a href="?show=cards{{ '&kind=' ~ kind if kind }}">Hide mature cards</a>{% else %}<a href="?show=cards&all=1{{ '&kind=' ~ kind if kind }}">Include {{ n_mature|num }} mature cards</a>{% endif %}
   </div>
   {% if cards %}<section class="list">{% for c in cards %}{{ m.cardline(c) }}{% endfor %}</section>{% else %}<div class="box mute">No cards of this kind.</div>{% endif %}

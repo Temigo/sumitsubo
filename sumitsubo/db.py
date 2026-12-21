@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS sources(
   media TEXT, text_file TEXT, n_sentences INT DEFAULT 0, added_score TEXT, options TEXT,
   priority INT DEFAULT 2,    -- 1 first, 2 normal, 3 later: the order in which new cards are introduced
   done INT DEFAULT 0, total INT DEFAULT 0,   -- how far the reading is, in sentences, while it runs
-  to_reader INT DEFAULT 0, book TEXT);       -- book: a file a reader device can open; to_reader: send it at the next sync
+  to_reader INT DEFAULT 0, book TEXT,        -- book: a file a reader device can open; to_reader: send it at the next sync
+  talk INT DEFAULT 0, talk_date TEXT);       -- talk: the script of a talk you will give (say.py); talk_date: its day, if set
 -- Photographs of paper pages waiting to be made into a source (and, once used, kept with source_id set).
 CREATE TABLE IF NOT EXISTS inbox(
   id INTEGER PRIMARY KEY, name TEXT, added REAL, ord INT,
@@ -61,7 +62,7 @@ CREATE INDEX IF NOT EXISTS occ_sentence ON occ(sentence_id);   -- from a sentenc
 CREATE TABLE IF NOT EXISTS word_kanji(word_id INT, kanji_id INT, pos INT, PRIMARY KEY(word_id, pos));
 CREATE INDEX IF NOT EXISTS word_kanji_k ON word_kanji(kanji_id);
 CREATE TABLE IF NOT EXISTS unverified(source_id INT, form TEXT, n INT, PRIMARY KEY(source_id, form));
--- kind: word, listen, kanji.  rank is the release order within the source (the device releases
+-- kind: word, listen, kanji, colloc, produce.  rank is the release order within the source (the device releases
 -- cards day by day within the budget).  guid is the card's stable identity for Anki re-export.
 CREATE TABLE IF NOT EXISTS cards(
   id INTEGER PRIMARY KEY, kind TEXT, item_id INT, source_id INT, sentence_id INT, rank INT,
@@ -88,6 +89,15 @@ CREATE TABLE IF NOT EXISTS rejected(source_id INT, text TEXT, why TEXT, PRIMARY 
 CREATE TABLE IF NOT EXISTS kept(source_id INT, text TEXT, PRIMARY KEY(source_id, text));               -- brought back by you: not set aside again
 -- Words you asked for by saving them in the reader: their cards are introduced before all others (device.py).
 CREATE TABLE IF NOT EXISTS wanted(item_id INTEGER PRIMARY KEY, ts REAL);
+-- Words you need to be able to say, not only read (say.py). origin: user (marked by hand or in the
+-- reader) or talk:<source id> (it is in the script of a talk you will give). off: you took the mark
+-- back, so a talk does not put it there again. Each gets a card of kind 'produce', scheduled on
+-- its own (memory.skill 'produce').
+CREATE TABLE IF NOT EXISTS say(item_id INTEGER PRIMARY KEY, ts REAL, origin TEXT, off INT DEFAULT 0);
+-- Word families (families.py): the words of your sources built on one block, as 反射率 and 透過率
+-- on 率. shape: suffix, prefix or word (a block that is itself a word, as 散乱 in 後方散乱).
+CREATE TABLE IF NOT EXISTS families(block TEXT, shape TEXT, item_id INT, PRIMARY KEY(block, shape, item_id));
+CREATE INDEX IF NOT EXISTS families_item ON families(item_id);
 -- Progress brought in from Anki, Renshuu or a list (imports.py). A batch is one upload or fetch,
 -- kept as a snapshot file; each of its decks has its own choice (mode: skip, progress, studied,
 -- all). import_items records the memory state each deck brings for an item, so removing or
@@ -131,7 +141,8 @@ def init():
         if old:                                   # columns added since the first version, before the indexes that use them
             _add_columns(con, "items", dict(band="TEXT DEFAULT 'new'", created="REAL"))
             _add_columns(con, "sources", dict(priority="INT DEFAULT 2", done="INT DEFAULT 0", total="INT DEFAULT 0",
-                                              to_reader="INT DEFAULT 0", book="TEXT"))   # book: a file a reader device can open
+                                              to_reader="INT DEFAULT 0", book="TEXT",    # book: a file a reader device can open
+                                              talk="INT DEFAULT 0", talk_date="TEXT"))
             _add_columns(con, "occ", dict(surface="TEXT"))
             if con.execute("SELECT 1 FROM sqlite_master WHERE name='rejected'").fetchone():
                 _add_columns(con, "rejected", dict(why="TEXT"))

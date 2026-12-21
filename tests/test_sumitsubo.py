@@ -1379,7 +1379,7 @@ def test_device_deck_and_log(eng, tmp_path):
         classes = {c[7]: c[13].split("\x1f") for c in lines if c[1] == "W" and c[13]}
         assert classes and all(k[0] and k[0] == k[0].lower() for k in classes.values())
         some = next(c for c in lines if c[1] == "K" and c[13])
-        ons, kuns, strokes = some[13].split("\x1f")
+        ons, kuns, strokes = (some[13].split("\x1f") + [""])[:3]
         k = dictdata.Dictionary().kanji(some[7])
         assert (ons, kuns) == (k["ons"], k["kuns"]) and strokes == str(k["strokes"] or "") and (ons or kuns)
         assert all(c[13] == "" for c in lines if c[1] == "X")
@@ -1406,7 +1406,7 @@ def test_device_deck_and_log(eng, tmp_path):
             assert (order > 0) == (st == 0) and not (last_again or started or again)       # every new card has its place; nothing reviewed yet
             orders.append(order)
             assert text[offset:].split(b"\n", 1)[0].decode("utf-8").split("\t")[0] == c[0] and guid == int(c[0], 16)
-            assert kind == "WKCXL".index(c[1]) and bool(flags & 1) == bool(c[5]) and item <= top
+            assert kind == "WKCXLP".index(c[1]) and bool(flags & 1) == bool(c[5]) and item <= top
             if c[5]:
                 assert abs(st - float(c[5].split(",")[0])) < 1e-3 and due == int(c[5].split(",")[3])
             pairs = [struct.unpack("<HH", occ[at + 4 * k:at + 4 * k + 4]) for k in range(n_occ)]
@@ -2114,3 +2114,163 @@ def test_reader_dictionary(eng, tmp_path):
         ingest.delete_source(con, sid)
         con.execute("DELETE FROM saved WHERE book='電磁気学の本'")
         analyze.rebuild_cards(con)
+
+
+def test_words_to_say_a_talk_and_families(eng, tmp_path):
+    """A word marked as one to say gets a card that asks for it, scheduled on its own; a talk you
+    will give marks its words and puts them first; words built on one block form a family."""
+    import struct
+
+    from sumitsubo import device, families, say
+    with db.session() as con:
+        # ---- families: pure functions first
+        words = {w: n for n, w in enumerate(["反射率", "透過率", "吸収率", "不安定", "不連続", "不可能", "後方散乱", "多重散乱", "散乱断面", "一年前", "反射"], 1)}
+        pieces = {"反射", "透過", "吸収", "安定", "連続", "可能", "後方", "多重", "散乱", "断面", "一年", "年前"}
+        fam = families.find(words, lambda f: f in pieces)
+        assert fam[("率", "suffix")] == {1, 2, 3} and fam[("不", "prefix")] == {4, 5, 6} and fam[("散乱", "word")] == {7, 8, 9}
+        assert ("一", "prefix") not in fam and ("前", "suffix") not in fam                 # a number is no block; one member is no family
+        assert families.label("率", "suffix") == "〜率" and families.label("不", "prefix") == "不〜" and families.label("散乱", "word") == "散乱"
+        # the queue: a relative is brought up behind its word, from within the window only, and brings none itself
+        order = list(range(1, 11))
+        first = {i: ("率", "suffix") for i in (1, 5, 6, 9)} | {i: ("不", "prefix") for i in (2, 8)}
+        assert families.pull(order, {i: i for i in order}, first, window=6, take=2) == [1, 5, 6, 2, 8, 3, 4, 7, 9, 10]
+        assert families.pull(order, {i: i for i in order}, first, window=3, take=2) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert families.pull(order, {}, first) == order and isinstance(families.build(con, force=True), int)
+
+        # ---- a sentence that will not do for a production card
+        ok = dict(text="この手法は有効であると考えられる。", bare=False, n=1, surface="手法")
+        assert say.usable(ok, "手法") and not say.usable(ok | dict(n=2), "手法") and not say.usable(ok | dict(text="手法は手法である。"), "手法")
+        assert not say.usable(ok | dict(text="この手法です。"), "手法") and not say.usable(ok | dict(bare=True), "手法")
+        assert say.prompt("proofreading; correction of press | calibration | x") == "proofreading; correction of press / calibration"
+        assert say.prompt("a; b; c; d") == "a; b; c" and say.prompt(None) == ""
+
+        # ---- two words: one whose reading card is under way, one still new
+        con.execute("DELETE FROM say")
+        con.execute("UPDATE sources SET talk=0, talk_date=NULL")
+        analyze.rebuild_cards(con)
+        pick = """SELECT i.id, i.lemma FROM items i JOIN cards c ON c.item_id=i.id AND c.kind='word' WHERE i.band=? AND LENGTH(i.lemma)>1
+                  AND EXISTS(SELECT 1 FROM occ o JOIN sentences s ON s.id=o.sentence_id WHERE o.item_id=i.id AND o.n=1 AND LENGTH(s.text)>14)
+                  ORDER BY i.id LIMIT 1"""
+        known, fresh = con.execute(pick, ("mature",)).fetchone(), con.execute(pick, ("new",)).fetchone()
+        assert known and fresh
+        say.mark(con, known["id"])
+        say.mark(con, fresh["id"])
+        made = analyze.rebuild_cards(con)
+        assert made["produce"] == 2 and say.counts(con) == dict(marked=2, new=2, young=0, mature=0)
+        pc = con.execute("SELECT * FROM cards WHERE kind='produce' AND item_id=?", (known["id"],)).fetchone()
+        v = cards.view(con, pc)
+        assert v["label"] == "Say it" and v["band"] == "new" and v["said"] and v["prompt"] and v["parts"][1] and v["sentences"]
+        front, back = cards.faces(v)
+        assert cards.BLANK in front and v["lemma"] not in front.split("\n")[0] and v["prompt"] in front and back.startswith(v["lemma"])
+        assert cards.listing(con, kind="produce", limit=None) == 2 and cards.listing(con, kind="produce", bands=("mature",), limit=None) == 0
+        analyze.rebuild_cards(con)                                # again: the same cards, not new ones
+        assert con.execute("SELECT guid FROM cards WHERE id=?", (pc["id"],)).fetchone()["guid"] == pc["guid"]
+
+        # ---- the deck: the card whose word is under way is in it, the other waits
+        _, out = device.sync_folder(con, tmp_path)
+        read = lambda: [l.split("\t") for l in (out / "deck" / "cards.tsv").read_text(encoding="utf-8").splitlines()]   # noqa: E731
+        lines = read()
+        p = [c for c in lines if c[1] == "P"]
+        assert len(p) == 1 and p[0][7] == known["lemma"] and all(len(c) == 14 for c in lines) and "format=3" in (out / "deck" / "deck.ini").read_text()
+        assert p[0][12] == "s" and p[0][5] == "" and "\x01" in p[0][9] and p[0][10] == v["gloss"].replace("\x1f", " ")
+        marked = {c[7] for c in lines if c[1] == "W" and "s" in c[12]}
+        assert marked == {known["lemma"], fresh["lemma"]}
+        raw = (out / "deck" / "index.bin").read_bytes()
+        rec = {c[0]: struct.unpack("<QIiffiiHHBBBBiiIB3x", raw[20 + 56 * i:76 + 56 * i]) for i, c in enumerate(lines)}
+        assert rec[p[0][0]][9] == 5 and rec[p[0][0]][15] > 0 and rec[p[0][0]][2] == known["id"]      # kind 5, new, and of its word
+        # the cap: a card a device has had stays; no other is added while that many are being learned
+        con.execute("UPDATE items SET band='mature' WHERE id=?", (fresh["id"],))
+        on_device = {r[0] for r in con.execute("SELECT guid FROM device_cards")}
+        db.set_setting(con, "say_cap", 1)
+        assert len(say.for_deck(con, lambda item: False, on_device)) == 1 and len(say.for_deck(con, lambda item: False, set())) == 1
+        db.set_setting(con, "say_cap", 150)
+        assert len(say.for_deck(con, lambda item: False, on_device)) == 2 and len(say.for_deck(con, lambda item: True, on_device)) == 1
+        memory.recompute(con)
+
+        # ---- a talk you will give: its words are marked, come first, and their "say it" cards follow them
+        talk = con.execute("SELECT source_id FROM occ WHERE item_id=? ORDER BY source_id LIMIT 1", (fresh["id"],)).fetchone()[0]
+        say.set_talk(con, talk, True, "2031-05-20")
+        with pytest.raises(ValueError):
+            say.set_talk(con, talk, True, "next spring")
+        analyze.rebuild_cards(con)
+        mine = set(say.talk_items(con, talk))
+        assert fresh["id"] in mine and mine <= say.marked(con)
+        level = int(db.setting(con, "level") or 0)
+        assert not con.execute(f"SELECT 1 FROM items WHERE id IN ({','.join(map(str, mine))}) AND level>=? AND ?>0", (level, level)).fetchone()
+        import datetime
+        f = say.figures(con, talk, datetime.date(2031, 5, 10))
+        assert f["words"] >= len(mine) and f["started"] == 0 and f["pct"] == 0 and f["days"] == 10 and f["pace"] == -(-f["words"] // 10)
+        assert say.figures(con, talk + 1000) is None
+        device.sync_folder(con, tmp_path)
+        lines = read()
+        raw = (out / "deck" / "index.bin").read_bytes()
+        order = {(c[1], c[7]): struct.unpack("<QIiffiiHHBBBBiiIB3x", raw[20 + 56 * i:76 + 56 * i])[15] for i, c in enumerate(lines)}
+        assert order[("P", fresh["lemma"])] == order[("W", fresh["lemma"])] + 1          # straight after its word
+        talk_words = sorted(order[("W", c[7])] for c in lines if c[1] == "W" and int(c[2]) in mine and c[5] == "")
+        others = sorted(o for (k, _), o in order.items() if k == "W" and o and o not in talk_words)
+        assert talk_words and (not others or con.execute("SELECT 1 FROM sources WHERE priority=1").fetchone() or max(talk_words) < max(others))
+
+        # ---- the log: a review of the card, a word marked on the reader, a mark taken back there
+        other = next(c for c in lines if c[1] == "W" and "s" not in c[12] and c[5] == "" and len(c[7]) > 1)
+        d = device.day(db.now())
+        log = tmp_path / device.LOG
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"{d},{p[0][0]},3\n{d},{other[0]},say\n", encoding="utf-8")
+        db.set_setting(con, "device_log_lines", 0)               # this card's log is new to the program
+        before = con.execute("SELECT stability FROM memory WHERE item_id=? AND skill='word'", (known["id"],)).fetchone()[0]
+        said = []
+        device.sync_folder(con, tmp_path, said.append)
+        assert "1 marked as words to say" in said[0]
+        m = con.execute("SELECT * FROM memory WHERE item_id=? AND skill='produce'", (known["id"],)).fetchone()
+        assert m and m["origin"] == "review" and con.execute("SELECT stability FROM memory WHERE item_id=? AND skill='word'", (known["id"],)).fetchone()[0] == before
+        assert cards.view(con, con.execute("SELECT * FROM cards WHERE id=?", (pc["id"],)).fetchone())["band"] == "young"
+        assert int(other[2]) in say.marked(con) and con.execute("SELECT 1 FROM cards WHERE kind='produce' AND item_id=?", (int(other[2]),)).fetchone()
+        there = bool(con.execute("SELECT 1 FROM occ WHERE item_id=? AND source_id=?", (known["id"], talk)).fetchone())     # any marked word the talk has counts
+        assert say.figures(con, talk)["started"] == int(there) and (say.figures(con, talk)["pct"] > 0) == there
+        with log.open("a", encoding="utf-8") as fh:
+            fh.write(f"{d},{p[0][0]},unsay\n")
+        device.sync_folder(con, tmp_path, said.append)
+        assert known["id"] not in say.marked(con) and not con.execute("SELECT 1 FROM cards WHERE kind='produce' AND item_id=?", (known["id"],)).fetchone()
+        say.mark(con, known["id"])                                # marked again here: the same log does not take it back a second time
+        device.sync_folder(con, tmp_path)
+        assert known["id"] in say.marked(con)
+        # a talk does not mark again what you took back; it is given up as a whole when it is no longer a talk
+        say.mark(con, fresh["id"], False)
+        analyze.rebuild_cards(con)
+        assert fresh["id"] not in say.marked(con)
+        say.set_talk(con, talk, False)
+        analyze.rebuild_cards(con)
+        assert not (say.marked(con) & (mine - {known["id"], int(other[2])}))
+
+        # ---- a glossary gives a word you already have its meaning, and so its prompt
+        w = con.execute("SELECT id, lemma, reading, gloss FROM items WHERE id=?", (known["id"],)).fetchone()
+        (tmp_path / "mine.tsv").write_text(f"{w['lemma']}\t{w['reading']}\tmy own meaning; another\n", encoding="utf-8")
+        dictdata.add_glossary(tmp_path / "mine.tsv")
+        assert analyze.apply_glossary(con) == 1 and analyze.apply_glossary(con) == 0
+        assert say.prompt(con.execute("SELECT gloss FROM items WHERE id=?", (w["id"],)).fetchone()[0]) == "my own meaning; another"
+        import sqlite3
+        d = sqlite3.connect(dictdata.db_path())
+        d.execute("DELETE FROM custom WHERE term=?", (w["lemma"],))
+        d.commit()
+        d.close()
+        con.execute("UPDATE items SET gloss=?, custom=0 WHERE id=?", (w["gloss"], w["id"]))
+
+        # ---- Anki, and the pages
+        res = cards.export_anki(con, tmp_path / "say.apkg", kinds=["produce"], mature=True)
+        assert res["notes"] == con.execute("SELECT COUNT(*) FROM cards WHERE kind='produce'").fetchone()[0] >= 1
+    from fastapi.testclient import TestClient
+
+    from sumitsubo import web
+    with TestClient(web.app) as c:
+        assert "Say it" in c.get("/cards?kind=produce&state=all").text and c.get("/families").status_code == 200
+        assert c.post(f"/item/{fresh['id']}/say", data=dict(on="1"), headers={"x-requested-with": "fetch"}).json() == dict(ok=True)
+        assert c.post(f"/source/{talk}/edit", data=dict(talk="1", talk_date="2031-05-20"), follow_redirects=False).status_code == 303
+        assert "sayable today" in c.get(f"/source/{talk}").text
+        assert c.post(f"/source/{talk}/edit", data=dict(), follow_redirects=False).status_code == 303
+        assert "sayable today" not in c.get(f"/source/{talk}").text
+    with db.session() as con:
+        assert fresh["id"] in say.marked(con)
+        con.execute("DELETE FROM say")
+        analyze.rebuild_cards(con)
+        assert not con.execute("SELECT 1 FROM cards WHERE kind='produce'").fetchone()
+

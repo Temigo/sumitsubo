@@ -18,7 +18,7 @@ import segno
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import analyze, ankiminer, cards, config, contrast, db, dictdata, frequency, imports, ingest, memory, ndl, ocr, pages, pagebook
+from . import analyze, ankiminer, cards, config, contrast, db, dictdata, families, frequency, imports, ingest, memory, ndl, ocr, pages, pagebook, say
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -381,11 +381,12 @@ def source(request: Request, sid: int, kind: str = "", show: str = "cards", all:
                     stack=con.execute("SELECT COUNT(DISTINCT o.item_id) FROM occ o JOIN items i ON i.id=o.item_id WHERE o.source_id=? AND i.band IN ('new','young') AND i.first_source<>?", (sid, sid)).fetchone()[0])
         tags = db.tags_of(con, sid)
         when = analyze.projection(con).get(sid) if s["status"] == "done" else None
+        talk = say.figures(con, sid) if s["status"] == "done" else None
         order = json.loads(s["options"] or "{}").get("pages", [])
         photos = sorted(pages.listing(con, sid), key=lambda r: order.index(r["id"]) if r["id"] in order else 10**6)
         photos = [r | dict(n=order.index(r["id"]) + 1 if r["id"] in order else 0) for r in photos]
     return page(request, "source.html", photos=photos, s=s, cov=cov, added=analyze.normalise_score(json.loads(s["added_score"])) if s["added_score"] else None,
-                all=all, n_mature=n_mature, when=when, priorities=analyze.PRIORITY, tabs=tabs,
+                all=all, n_mature=n_mature, when=when, talk=talk, priorities=analyze.PRIORITY, tabs=tabs,
                 pager=dict(page=max(1, p), pages=max(1, -(-rows // PER_PAGE)), rows=rows, first=start + 1, last=min(rows, start + PER_PAGE),
                            link=f"?show={show}" + (f"&kind={kind}" if kind else "") + ("&all=1" if all else "")),
                 cards=cs, counts=counts, kind=kind, show=show, sentences=sentences, stack=stack, known=known,
@@ -417,7 +418,7 @@ def _card_counts(con) -> dict:
     by_kind = {r[0]: r[1] for r in con.execute("SELECT kind, COUNT(*) FROM cards GROUP BY kind")}
     return dict(learn=by_band.get("new", 0) + by_band.get("young", 0), new=by_band.get("new", 0), young=by_band.get("young", 0), mature=by_band.get("mature", 0),
                 suspended=con.execute("SELECT COUNT(*) FROM items WHERE status='ignored' AND id IN (SELECT item_id FROM marks)").fetchone()[0],
-                contrast=sum(contrast.counts(con).values())) | by_kind
+                contrast=sum(contrast.counts(con).values()), families=con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT block, shape FROM families)").fetchone()[0]) | by_kind
 
 
 def _marked(con, mark: str, p: int) -> dict:
@@ -515,14 +516,49 @@ def sentence_restore(request: Request, source_id: int = Form(...), text: str = F
     return back(request, "/cards?state=suspended&mark=sentences")
 
 
+@app.post("/item/{item_id}/say")
+def item_say(request: Request, item_id: int, on: str = Form("1")):
+    """Mark a word as one you need to say (it gets a "say it" card), or take the mark back."""
+    with db.session() as con:
+        if con.execute("SELECT 1 FROM items WHERE id=? AND kind='word'", (item_id,)).fetchone():
+            say.mark(con, item_id, on == "1")
+            analyze.rebuild_cards(con)
+    return JSONResponse(dict(ok=True)) if request.headers.get("x-requested-with") else back(request)
+
+
+@app.get("/families", response_class=HTMLResponse)
+def families_page(request: Request, q: str = "", p: int = 1):
+    """Library, Cards, Families: the words of your sources that are built on one block."""
+    with db.session() as con:
+        total = families.listing(con, 0, 0, q.strip())[1]
+        pager = _pager(total, p, "/families" + ("?q=" + urllib.parse.quote(q) if q else ""))
+        rows = families.listing(con, PER_PAGE, pager["start"], q.strip())[0]
+        dic = dictdata.Dictionary() if dictdata.db_path().exists() else None
+        for r in rows:                              # what the block means, from the dictionary
+            k = dic.kanji(r["block"]) if dic and len(r["block"]) == 1 else None
+            e = dic.lookup(r["block"]) if dic and not k else None
+            r["meaning"] = (k or {}).get("meaning") or ((e or {}).get("gloss") or "").split(" | ")[0]
+        return page(request, "families.html", rows=rows, pager=pager, q=q, counts=_card_counts(con),
+                    together=(db.setting(con, "family_order") or "1") != "0")
+
+
 @app.get("/aside")
 def aside():
     return RedirectResponse("/cards?state=suspended", status_code=303)
 
 
 @app.post("/source/{sid}/edit")
-def source_edit(request: Request, sid: int, title: str = Form(""), tags: str = Form(""), series: str = Form(""), priority: int = Form(2)):
+def source_edit(request: Request, sid: int, title: str = Form(""), tags: str = Form(""), series: str = Form(""), priority: int = Form(2),
+                talk: str = Form(""), talk_date: str = Form("")):
     with db.session() as con:
+        was = con.execute("SELECT talk, talk_date FROM sources WHERE id=?", (sid,)).fetchone()
+        try:
+            say.set_talk(con, sid, bool(talk), talk_date)
+        except ValueError:
+            say.set_talk(con, sid, bool(talk), None)         # not a date: the talk, without its day
+        now = con.execute("SELECT talk, talk_date FROM sources WHERE id=?", (sid,)).fetchone()
+        if was and tuple(was) != tuple(now):
+            analyze.rebuild_cards(con)                      # its words are marked as ones to say, or no longer
         con.execute("UPDATE sources SET priority=? WHERE id=?", (priority if priority in analyze.PRIORITY else 2, sid))
         if title.strip():
             con.execute("UPDATE sources SET title=? WHERE id=?", (title.strip(), sid))
@@ -551,7 +587,7 @@ def export_anki(source: list[int] = Query(default=[]), tag: list[str] = Query(de
                 kind: list[str] = Query(default=[]), deck: str = "Sumitsubo", layout: str = "split", mature: int = 0, progress: int = 0):
     """An Anki deck of the chosen sources and tags (nothing chosen = everything)."""
     source, tag = [x for x in source if x], [t for t in tag if t.strip()]
-    kind = [k for k in kind if k in ("word", "listen", "kanji", "colloc")]
+    kind = [k for k in kind if k in ("word", "listen", "kanji", "colloc", "produce")]
     deck = deck.strip() or "Sumitsubo"
     name = re.sub(r"[^\w.-]+", "-", deck, flags=re.UNICODE).strip("-").lower() or "sumitsubo"
     if len(source) == 1 and not tag and deck == "Sumitsubo":
@@ -916,13 +952,18 @@ def reader_study(request: Request, note: str = ""):
         return page(request, "reader.html", tab="study", note=note, daily=db.setting(con, "daily_budget") or 15, more=db.setting(con, "more_new") or "once",
                     when=db.setting(con, "contrast_when") or "mixup", choices=contrast.WHEN,
                     retention=round(device.retention(con) * 100), level=db.setting(con, "level"), levels=LEVELS,
+                    say_cap=say.cap(con), family_order=(db.setting(con, "family_order") or "1") != "0",
                     screen=db.setting(con, "reader_screen") or pagebook.DEFAULT_SCREEN, screens=[(k, v[0]) for k, v in pagebook.SCREENS.items()])
 
 
 @app.post("/reader/study")
 def reader_study_save(daily_budget: str = Form("15"), more_new: str = Form("once"), contrast_when: str = Form(""),
-                      retention: str = Form(""), level: str = Form(""), reader_screen: str = Form("")):
+                      retention: str = Form(""), level: str = Form(""), reader_screen: str = Form(""),
+                      say_cap: str = Form(""), family_order: str = Form("")):
     with db.session() as con:
+        if say_cap.strip().isdigit():
+            db.set_setting(con, "say_cap", max(1, min(2000, int(say_cap))))
+        db.set_setting(con, "family_order", "1" if family_order else "0")
         if reader_screen in pagebook.SCREENS:
             db.set_setting(con, "reader_screen", reader_screen)
         db.set_setting(con, "daily_budget", max(1, min(200, int(daily_budget or 15))))
@@ -1065,7 +1106,10 @@ def settings_pairs(upload: UploadFile = File(...)):
 def settings_glossary(upload: UploadFile = File(...)):
     n = dictdata.add_glossary(_save_upload(upload, "glossaries"), copy=False)
     reset_engine()
-    return RedirectResponse(f"/settings?note=Loaded {n} glossary terms. Reprocess a source to apply them to it.", status_code=303)
+    with db.session() as con:
+        changed = analyze.apply_glossary(con)
+    return RedirectResponse(f"/settings?note=Loaded {n} glossary terms; {changed} words you already have took their meaning. "
+                            "Read a source again to find terms that were not words before.", status_code=303)
 
 
 @app.post("/settings/dictionary")

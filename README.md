@@ -23,8 +23,12 @@ detail of your cards, Anki is the better tool.
   audio clips and a difficulty score, with nothing to assemble from separate tools.
 - **Your own material, including academic text.** Field vocabulary, your own glossaries, scanned
   papers, recorded talks. Reference lists, captions and other debris are kept off the cards.
-- **Five kinds of card, made for you.** Words in sentences from your sources, listening, kanji
-  as a reading inside words you have met, collocations, and contrast cards for things you mix up.
+- **Six kinds of card, made for you.** Words in sentences from your sources, listening, kanji
+  as a reading inside words you have met, collocations, contrast cards for things you mix up, and
+  "say it" cards that ask for the Japanese, for the words you need to produce.
+- **Aimed at a talk you will give.** Add the script of a talk: its words come first, the ones to
+  say are marked, and the source shows how much of it you can read and how much you can say.
+- **Related words together.** 反射率, 透過率 and 吸収率 are learned side by side.
 - **A score per source.** The share of it you can expect to read today, the sentences you can read
   in full, and the date by which its last new word will have been introduced.
 - **Not a silo.** Progress comes in from Anki and Renshuu with its history, and goes back out to

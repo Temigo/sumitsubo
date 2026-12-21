@@ -6,9 +6,10 @@ import shutil
 import zlib
 from pathlib import Path
 
-from . import analyze, config, contrast, db, memory
+from . import analyze, config, contrast, db, memory, say
 
-KIND_LABEL = {"word": "Word", "listen": "Listening", "kanji": "Kanji", "colloc": "Collocation"}
+KIND_LABEL = {"word": "Word", "listen": "Listening", "kanji": "Kanji", "colloc": "Collocation", "produce": "Say it"}
+OWN_SKILL = ("listen", "produce")     # card kinds scheduled apart from reading the word
 BLANK = "＿＿"
 
 
@@ -46,8 +47,8 @@ def _hide_verb(sentence: str, noun: str, particle: str, verb: str, surface: str 
     return sentence[:i + len(head)], sentence[i + len(head):k], sentence[k:]
 
 
-def view(con, card) -> dict:
-    """Everything needed to show or export one card."""
+def view(con, card, also=None) -> dict:
+    """Everything needed to show or export one card. also: say.alternatives(con), when many cards are made."""
     it = con.execute("SELECT * FROM items WHERE id=?", (card["item_id"],)).fetchone()
     src = con.execute("SELECT id, title FROM sources WHERE id=?", (card["source_id"],)).fetchone()
     v = dict(id=card["id"], guid=card["guid"], kind=card["kind"], label=KIND_LABEL[card["kind"]], rank=card["rank"],
@@ -55,7 +56,7 @@ def view(con, card) -> dict:
              source_id=card["source_id"], source=src["title"] if src else "", sentence="", parts=("", "", ""),
              sentence_id=card["sentence_id"], clip=None, location="", words=[], other_readings=[], custom=it["custom"],
              band=it["band"], memory=None, state="New")
-    skill = "listen" if card["kind"] == "listen" else it["kind"]      # a collocation card carries its item's own state
+    skill = card["kind"] if card["kind"] in OWN_SKILL else it["kind"]      # a collocation card carries its item's own state
     co = con.execute("SELECT * FROM colloc WHERE item_id=?", (it["id"],)).fetchone() if card["kind"] == "colloc" else None
     v["colloc"] = dict(co) if co else None
     v["register"] = it["register"]
@@ -66,8 +67,12 @@ def view(con, card) -> dict:
     if m:
         v["memory"] = memory.describe(m)
         v["state"] = v["memory"]["label"]
-    if card["kind"] == "listen":
+    if card["kind"] in OWN_SKILL:
         v["band"] = memory.band(m["state"], m["stability"]) if m else "new"
+    if card["kind"] == "produce":              # the front asks with the meaning; the back also names what else would answer it
+        v["prompt"] = say.prompt(it["gloss"])
+        v["also"] = (also or say.alternatives(con))(it["id"], it["gloss"])
+    v["said"] = card["kind"] in ("word", "produce") and bool(con.execute("SELECT 1 FROM say WHERE item_id=? AND off=0", (it["id"],)).fetchone())
     v["sentences"] = []                       # the pool, main sentence first
     if card["kind"] != "kanji":
         for s in con.execute("""SELECT s.*, src.title, o.surface FROM card_sentences cs JOIN sentences s ON s.id=cs.sentence_id
@@ -98,9 +103,11 @@ def listing(con, source_id: int | None = None, kind: str | None = None, tag: str
             bands: tuple | None = None, offset: int = 0, q: str | None = None):
     """Cards in order. bands limits them by how well the item is known, e.g. TO_LEARN leaves out mature cards.
     limit=None returns how many there are instead."""
-    sql, args = f"SELECT {'COUNT(*)' if limit is None else 'c.*'} FROM cards c JOIN items i ON i.id=c.item_id WHERE 1=1", []
-    if bands:
-        sql += " AND i.band IN (%s)" % ",".join("?" * len(bands))
+    sql, args = f"""SELECT {'COUNT(*)' if limit is None else 'c.*'} FROM cards c JOIN items i ON i.id=c.item_id
+                    LEFT JOIN memory pm ON c.kind='produce' AND pm.item_id=c.item_id AND pm.skill='produce' WHERE 1=1""", []
+    if bands:                                   # a "say it" card stands where its own reviews have brought it
+        sql += f""" AND CASE WHEN c.kind<>'produce' THEN i.band WHEN i.band='suspended' THEN 'suspended' WHEN pm.state IS NULL THEN 'new'
+                             WHEN pm.state='review' AND pm.stability>={memory.MATURE} THEN 'mature' ELSE 'young' END IN (%s)""" % ",".join("?" * len(bands))
         args += list(bands)
     if source_id:
         sql += " AND c.source_id=?"
@@ -117,7 +124,8 @@ def listing(con, source_id: int | None = None, kind: str | None = None, tag: str
     if limit is None:
         return con.execute(sql, args).fetchone()[0]
     sql += " ORDER BY c.source_id, c.rank LIMIT ? OFFSET ?"
-    return [view(con, c) for c in con.execute(sql, args + [limit, max(0, offset)]).fetchall()]
+    also = say.alternatives(con) if kind in (None, "produce") else None
+    return [view(con, c, also) for c in con.execute(sql, args + [limit, max(0, offset)]).fetchall()]
 
 
 # ---- plain text faces (used by the pack, and as a base for Anki) -----------------------------------
@@ -126,6 +134,10 @@ def faces(v: dict) -> tuple[str, str]:
         return v["sentence"], f"{v['lemma']}【{v['reading']}】\n{v['gloss']}"
     if v["kind"] == "listen":
         return "🔊", f"{v['sentence']}\n{v['lemma']}【{v['reading']}】 {v['gloss']}"
+    if v["kind"] == "produce":                 # the word is hidden and its meaning given: say it
+        a, _, c = v["parts"]
+        also = "\nAlso: " + "、".join(f"{w}【{r}】" for w, r in v["also"]) if v["also"] else ""
+        return (f"{a}{BLANK}{c}\n" if v["sentence"] else "") + v["prompt"], f"{v['lemma']}【{v['reading']}】\n{v['sentence']}\n{v['gloss']}{also}".replace("\n\n", "\n")
     if v["kind"] == "colloc":                  # the verb is hidden: which one goes with this noun?
         a, _, c = v["parts"]
         return f"{a}{BLANK}{c}", f"{v['sentence']}\n{v['lemma']}【{v['reading']}】\n{v['gloss']}"
@@ -161,11 +173,12 @@ def write_pack(con, source_id: int, dest_root: Path | None = None) -> Path:
             audio = stage(v["clip"])
             # every sentence the card can be shown with; a device shows a different one at each review
             pool = [dict(text=x["text"], audio=stage(x["clip"]), source=x["source_id"], register=x["register"]) | (
-                        dict(front=f"{x['parts'][0]}{BLANK}{x['parts'][2]}") if v["kind"] == "colloc" else {}) for x in v["sentences"]]
+                        dict(front=f"{x['parts'][0]}{BLANK}{x['parts'][2]}") if v["kind"] in ("colloc", "produce") else {}) for x in v["sentences"]]
             m = v["memory"]
             f.write(json.dumps(dict(id=v["guid"], item=v["item_id"], kind=v["kind"], rank=v["rank"], front=front,
                                     back=back, audio=audio, source=source_id, sentences=pool, register=v["register"],
                                     **(dict(hint=v["hint"], hint_while=["new", "learning", "young"]) if v["kind"] == "colloc" else {}),
+                                    **(dict(prompt=v["prompt"], also=[w for w, _ in v["also"]]) if v["kind"] == "produce" else {}),
                                     # the state the card starts from on a device: null for New, else FSRS values
                                     memory=dict(state=m["state"], stability=m["stability"], difficulty=m["difficulty"],
                                                 last_review=round(m["last_review"]), due=round(m["due"]), origin=m["origin"]) if m else None),
@@ -225,7 +238,12 @@ def _models():
                                "name": "Which verb", "qfmt": '<div class="s">{{SentenceBlank}}</div><div class="g">{{Meaning}}</div>',   # Anki cannot fade the hint, so it stays
                                "afmt": '<div class="s">{{Sentence}}</div><hr id=answer><div class="w">{{Collocation}} <span class="r">【{{Reading}}】</span></div>'
                                        '<div class="g">{{Meaning}}</div>{{Audio}}' + src}])
-    return word, listen, kanji, colloc
+    say_m = genanki.Model(1607392816, "Sumitsubo Say it", css=_CSS, fields=[{"name": n} for n in
+                          ("Word", "Reading", "Prompt", "SentenceBlank", "Sentence", "Meaning", "Also", "Audio", "Source")], templates=[{
+                              "name": "Say it", "qfmt": '<div class="s">{{SentenceBlank}}</div><div class="w">{{Prompt}}</div>',
+                              "afmt": '<div class="s">{{Sentence}}</div><hr id=answer><div class="w">{{Word}} <span class="r">【{{Reading}}】</span></div>'
+                                      '<div class="g">{{Meaning}}</div>{{#Also}}<div class="g">Also: {{Also}}</div>{{/Also}}{{Audio}}' + src}])
+    return word, listen, kanji, colloc, say_m
 
 
 def select_sources(con, source_ids=None, tags=None) -> list[int]:
@@ -261,7 +279,7 @@ def export_anki(con, dest: Path, source_ids=None, tags=None, kinds=None, deck: s
     import genanki  # noqa: PLC0415
     mature = mature or progress                     # with your progress, a mature card arrives as a mature card
     states: dict = {}
-    word_m, listen_m, kanji_m, colloc_m = _models()
+    word_m, listen_m, kanji_m, colloc_m, say_m = _models()
     e = html.escape
     decks, media, n = {}, [], 0
     deck = (deck or "Sumitsubo").strip().strip(":") or "Sumitsubo"
@@ -286,7 +304,10 @@ def export_anki(con, dest: Path, source_ids=None, tags=None, kinds=None, deck: s
                 audio = f"[sound:{name}]"
             a, b, c = v["parts"]
             sent = f"{e(a)}<b>{e(b)}</b>{e(c)}" if b else e(v["sentence"])
-            if v["kind"] == "colloc":
+            if v["kind"] == "produce":
+                note = genanki.Note(say_m, [e(v["lemma"]), e(v["reading"]), e(v["prompt"]), f"{e(a)}{BLANK}{e(c)}" if b else "", sent, e(v["gloss"]),
+                                            "、".join(f"{e(w)}【{e(r)}】" for w, r in v["also"]), audio, e(v["source"])])
+            elif v["kind"] == "colloc":
                 note = genanki.Note(colloc_m, [e(v["lemma"]), e(v["reading"]), f"{e(a)}{BLANK}{e(c)}", sent, e(v["gloss"]), audio, e(v["source"])])
             elif v["kind"] == "word":
                 note = genanki.Note(word_m, [e(v["lemma"]), e(v["reading"]), sent, e(v["gloss"]), audio, e(v["source"])])
@@ -339,7 +360,7 @@ def _with_progress(con, apkg: Path, states: dict) -> dict:
             if guid not in states:
                 continue
             own, item_id, kind = states[guid]
-            skill = "listen" if kind == "listen" else con.execute("SELECT kind FROM items WHERE id=?", (item_id,)).fetchone()["kind"]
+            skill = kind if kind in OWN_SKILL else con.execute("SELECT kind FROM items WHERE id=?", (item_id,)).fetchone()["kind"]
             m = con.execute("SELECT * FROM memory WHERE item_id=? AND skill=?", (item_id, skill)).fetchone()
             if not m or not m["stability"] or not m["due"]:
                 continue

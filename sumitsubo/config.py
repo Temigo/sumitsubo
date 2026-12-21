@@ -25,6 +25,8 @@ DEFAULTS = {
     "gloss_dict": "jmdict-en",
     "whisper_model": "large-v3",
     "contrast_when": "mixup",  # when a contrast card appears: mixup, all, most, one, never (decided on the device)
+    "say_cap": "150",        # "say it" cards being learned at one time (say.py)
+    "family_order": "1",     # new words that share a block are introduced close together (families.py)
 }
 
 

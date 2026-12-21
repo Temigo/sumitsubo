@@ -54,7 +54,7 @@
 {% macro cardline(c, on=False) %}
 <a class="lrow{{ ' on' if on }}" data-item="{{ c.item_id }}" href="/cards?sel={{ c.id }}&source={{ c.source_id }}&state=all" style="grid-template-columns:86px minmax(0,1.6fr) minmax(0,1fr) 70px">
   <span class="small mute lcell">{{ c.label }}</span>
-  <span class="cut ja lcell">{% if c.kind == 'kanji' %}{{ c.lemma }}{% for w in c.words %}　{{ w.lemma }}{% endfor %}{% elif c.kind == 'colloc' %}{{ c.parts[0] }}<b class="hidden">{{ c.parts[1] }}</b>{{ c.parts[2] }}{% else %}{{ c.parts[0] }}<b>{{ c.parts[1] }}</b>{{ c.parts[2] }}{% endif %}</span>
+  <span class="cut ja lcell">{% if c.kind == 'kanji' %}{{ c.lemma }}{% for w in c.words %}　{{ w.lemma }}{% endfor %}{% elif c.kind in ('colloc', 'produce') %}{{ c.parts[0] }}<b class="hidden">{{ c.parts[1] }}</b>{{ c.parts[2] }}{% if c.kind == 'produce' and not c.sentence %}{{ c.prompt }}{% endif %}{% else %}{{ c.parts[0] }}<b>{{ c.parts[1] }}</b>{{ c.parts[2] }}{% endif %}</span>
   <span class="cut lcell"><b style="color:var(--fg)">{{ c.lemma }}【{{ c.reading }}】</b> <span class="mute small">{{ c.gloss }}</span></span>
   <span style="text-align:right" class="acts">{{ chip(c) }}</span>
 </a>

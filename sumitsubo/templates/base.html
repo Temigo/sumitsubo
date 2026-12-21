@@ -80,7 +80,7 @@ b.hidden { border-bottom:2px solid var(--accent); padding:0 .15rem }
 {% set section = 'stats' if path.startswith('/stats') else 'reader' if path.startswith('/reader') else 'settings' if path.startswith('/settings') or path.startswith('/imports') else 'library' %}
 {% set nav = nav or {} %}
 {% set panes = {
-  'library': ('Library', [('Sources', '/', nav.sources, ['/source']), ('Cards', '/cards', nav.cards, ['/contrast', '/aside', '/export']), ('Add a source', '/add', '', ['/inbox'])]),
+  'library': ('Library', [('Sources', '/', nav.sources, ['/source']), ('Cards', '/cards', nav.cards, ['/contrast', '/aside', '/export', '/families']), ('Add a source', '/add', '', ['/inbox'])]),
   'stats': ('Statistics', [('Overview', '/stats', '', []), ('Kanji', '/stats/kanji', '', []), ('Reviews', '/stats/reviews', '', [])]),
   'reader': ('Reader', [('Sync', '/reader', '', []), ('Study settings', '/reader/study', '', []), ('Books', '/reader/books', nav.books, []), ('New card', '/reader/card', '', [])]),
   'settings': ('Settings', [('General', '/settings', '', []), ('Dictionaries', '/settings/dictionaries', '', []), ('Imports', '/imports', nav.imports, ['/imports/']), ('Engines', '/settings/engines', '', [])]) } %}
@@ -112,6 +112,8 @@ b.hidden { border-bottom:2px solid var(--accent); padding:0 .15rem }
 <script>
 const post = (url, data) => fetch(url, {method:'POST', headers:{'X-Requested-With':'fetch'}, body:new URLSearchParams(data || {})});
 const LABEL = {known:'In review, a year out', ignored:'Suspended', learning:'New again', undo:'Taken back'};
+// "I need to say this": the word gets a card that asks for it, or loses it.
+async function setSay(id, on) { const r = await post('/item/' + id + '/say', {on: on ? 1 : 0}); if (r.ok) location.reload(); }
 // Mark a word or kanji reading. Every row of that item on the page dims and offers an undo.
 async function setStatus(id, status, el, undoTo) {
   const r = await post('/item/' + id + '/status', {status});

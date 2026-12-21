@@ -10,7 +10,7 @@ import uuid
 import datetime as dt
 import math
 
-from . import config, contrast, db, memory, register
+from . import config, contrast, db, families, memory, register, say
 from .dictdata import PARTICLES
 from .dictdata import hira, kanji_of
 from .furigana import align
@@ -250,11 +250,12 @@ def _candidates(con) -> dict:
                                    WHERE i.kind='word' AND i.band IN {UNFAMILIAR} GROUP BY o.sentence_id""").fetchall())
     rejected = {(r[0], r[1]) for r in con.execute("SELECT source_id, text FROM rejected")}
     out: dict = {}
-    for r in con.execute("""SELECT o.item_id, s.id, s.source_id, s.text, s.start, s.register, i.lemma FROM occ o
+    for r in con.execute("""SELECT o.item_id, s.id, s.source_id, s.text, s.start, s.register, i.lemma, o.n, o.surface FROM occ o
                             JOIN sentences s ON s.id=o.sentence_id JOIN items i ON i.id=o.item_id WHERE i.kind IN ('word','colloc')"""):
         if (r["source_id"], r["text"]) not in rejected:
             out.setdefault(r["item_id"], []).append(dict(id=r["id"], source=r["source_id"], text=r["text"], audio=r["start"] is not None,
-                                                         unknown=unknown.get(r["id"], 0), bare=r["text"] == r["lemma"], register=r["register"]))
+                                                         unknown=unknown.get(r["id"], 0), bare=r["text"] == r["lemma"], register=r["register"],
+                                                         n=r["n"], surface=r["surface"]))
     return out
 
 
@@ -313,10 +314,11 @@ def rebuild_cards(con, tell=None) -> dict:
     only such word.
     """
     memory.recompute(con)
+    say.sync_talks(con)
     con.execute("DELETE FROM cards WHERE item_id IN (SELECT id FROM items WHERE band='suspended')")
     con.execute("DELETE FROM cards WHERE item_id NOT IN (SELECT DISTINCT item_id FROM occ) AND kind<>'kanji'")
     con.execute("DELETE FROM cards WHERE kind='listen' AND item_id IN (SELECT id FROM items WHERE band='mature')")
-    made = dict(word=0, listen=0, kanji=0, colloc=0)
+    made = dict(word=0, listen=0, kanji=0, colloc=0, produce=0)
 
     def add(kind, item_id, source_id, sentence_id) -> int:
         made[kind] += 1
@@ -329,11 +331,12 @@ def rebuild_cards(con, tell=None) -> dict:
     con.execute("DELETE FROM colloc WHERE item_id NOT IN (SELECT id FROM items)")
     is_colloc = {r[0] for r in con.execute("SELECT item_id FROM colloc")}
     con.execute("UPDATE OR IGNORE cards SET kind='colloc' WHERE kind='word' AND item_id IN (SELECT item_id FROM colloc)")   # same card, same identity
-    con.execute("DELETE FROM cards WHERE kind IN ('word','listen') AND item_id IN (SELECT item_id FROM colloc)")
+    con.execute("DELETE FROM cards WHERE kind IN ('word','listen','produce') AND item_id IN (SELECT item_id FROM colloc)")   # a collocation card asks for the Japanese already
+    con.execute("DELETE FROM cards WHERE kind='produce' AND item_id NOT IN (SELECT item_id FROM say WHERE off=0)")
     cands = _candidates(con)
     pools: list = []
     have = {}
-    old = con.execute("SELECT id, kind, item_id, source_id, sentence_id FROM cards WHERE kind<>'kanji'").fetchall()
+    old = con.execute("SELECT id, kind, item_id, source_id, sentence_id FROM cards WHERE kind NOT IN ('kanji','produce')").fetchall()
     # How far the work is, for a progress bar: cards kept, words looked at, kanji cards, and the two closing passes.
     n_words = con.execute("SELECT COUNT(DISTINCT item_id) FROM occ").fetchone()[0]
     n_kanji = con.execute("SELECT COUNT(*) FROM items WHERE kind='kanji'").fetchone()[0]
@@ -369,6 +372,25 @@ def rebuild_cards(con, tell=None) -> dict:
             if pool:
                 cid = add(kind, w["id"], w["src"], pool[0])
                 pools += [(cid, sid, n) for n, sid in enumerate(pool)]
+    # A production card ("Say it") for every word marked as one to say. Its sentences are chosen for
+    # the purpose (say.usable); with none that will do, the card asks with the meaning alone.
+    to_say = con.execute("""SELECT i.id, i.lemma, s.origin, (SELECT MIN(source_id) FROM occ WHERE item_id=i.id) AS src FROM say s
+                            JOIN items i ON i.id=s.item_id WHERE s.off=0 AND i.kind='word' AND i.band<>'suspended'
+                              AND EXISTS(SELECT 1 FROM occ WHERE item_id=i.id)""").fetchall()
+    kept = {r["item_id"]: r for r in con.execute("SELECT id, item_id, source_id, sentence_id FROM cards WHERE kind='produce'")}
+    for w in to_say:
+        if w["id"] in is_colloc:
+            continue
+        talk = int(w["origin"][5:]) if (w["origin"] or "").startswith("talk:") and w["origin"][5:].isdigit() else None
+        c = kept.pop(w["id"], None)
+        home = c["source_id"] if c else talk or w["src"]          # a talk's word is asked in the talk's own sentences first
+        pool = _pool([x for x in cands.get(w["id"], []) if say.usable(x, w["lemma"])], home, keep=c["sentence_id"] if c else None)
+        if c and (pool[0] if pool else None) != c["sentence_id"]:
+            con.execute("UPDATE cards SET sentence_id=? WHERE id=?", (pool[0] if pool else None, c["id"]))
+        cid = c["id"] if c else add("produce", w["id"], home, pool[0] if pool else None)
+        pools += [(cid, sid, n) for n, sid in enumerate(pool)]
+    if kept:
+        con.execute("DELETE FROM cards WHERE id IN (%s)" % ",".join(str(c["id"]) for c in kept.values()))
     con.execute("DELETE FROM card_sentences")
     con.executemany("INSERT INTO card_sentences VALUES(?,?,?)", pools)
     con.execute("DELETE FROM card_words WHERE card_id NOT IN (SELECT id FROM cards)")
@@ -390,6 +412,7 @@ def rebuild_cards(con, tell=None) -> dict:
     _rank(con)
     step((total - done) // 2)
     made["contrast"] = sum(contrast.rebuild(con, lambda form: _dictionary_word(con, form)).values())
+    families.build(con, _known_form(con))
     step(total - done)
     return made
 
@@ -406,6 +429,38 @@ def _dictionary_word(con, form: str) -> int | None:
         _dic.update(d=dictdata.Dictionary(gloss_dict=db.setting(con, "gloss_dict")), path=str(dictdata.db_path()))
     e = _dic["d"].lookup(form)
     return _word_item(con, _dic["d"], form, e["reading"] or "", None, 0) if e else None
+
+
+def apply_glossary(con) -> int:
+    """Give the words already collected the meanings of your glossaries. (A word met after a
+    glossary was loaded has its meaning from the start.) Returns how many words changed."""
+    import sqlite3  # noqa: PLC0415
+
+    from . import dictdata  # noqa: PLC0415
+    if not dictdata.db_path().exists():
+        return 0
+    d = sqlite3.connect(dictdata.db_path())
+    try:
+        rows = d.execute("SELECT term, reading, gloss FROM custom WHERE gloss<>''").fetchall()
+    except sqlite3.OperationalError:
+        rows = []                                   # no glossary was ever loaded
+    finally:
+        d.close()
+    n = 0
+    for term, reading, gloss in rows:
+        n += con.execute("UPDATE items SET gloss=?, custom=1 WHERE kind='word' AND lemma=? AND (?='' OR reading=?) AND COALESCE(gloss,'')<>?",
+                         (gloss, term, reading or "", reading or "", gloss)).rowcount
+    return n
+
+
+def _known_form(con):
+    """A function saying whether a written form is a dictionary word, or None without a dictionary."""
+    from . import dictdata  # noqa: PLC0415
+    if not dictdata.db_path().exists():
+        return None
+    if "d" not in _dic or _dic.get("path") != str(dictdata.db_path()):
+        _dic.update(d=dictdata.Dictionary(gloss_dict=db.setting(con, "gloss_dict")), path=str(dictdata.db_path()))
+    return lambda form: bool(_dic["d"].lookup(form))
 
 
 def refresh_frequency(con, dic) -> int:
@@ -433,7 +488,7 @@ def _rank(con):
                       ELSE (SELECT COALESCE(SUM(n),0) FROM occ WHERE item_id=c.item_id AND source_id=c.source_id) END AS n,
                       (SELECT COALESCE(SUM(n),0) FROM occ WHERE item_id=c.item_id) AS total
                FROM cards c JOIN items i ON i.id=c.item_id WHERE c.source_id=?""", (src,)).fetchall()
-        order = {"word": 0, "colloc": 0, "listen": 1, "kanji": 2}
+        order = {"word": 0, "colloc": 0, "listen": 1, "produce": 1, "kanji": 2}
         rows.sort(key=lambda r: (r["band"] == "mature", -r["n"], -r["total"], r["freq"] or 10**9, r["kind"] == "kanji", r["item_id"], order[r["kind"]]))
         con.executemany("UPDATE cards SET rank=? WHERE id=?", [(n + 1, r["id"]) for n, r in enumerate(rows)])
 
@@ -573,7 +628,7 @@ def queue(con) -> list:
     the order sources were added, then the card's place within its source."""
     return con.execute(
         """SELECT c.id, c.kind, c.item_id, c.source_id FROM cards c JOIN items i ON i.id=c.item_id JOIN sources s ON s.id=c.source_id
-           WHERE i.band='new' AND NOT EXISTS(SELECT 1 FROM memory m WHERE m.item_id=c.item_id AND m.skill=c.kind)
+           WHERE i.band='new' AND c.kind<>'produce' AND NOT EXISTS(SELECT 1 FROM memory m WHERE m.item_id=c.item_id AND m.skill=c.kind)
            ORDER BY c.kind IN ('word','colloc') AND c.item_id IN (SELECT item_id FROM wanted) DESC,
                     COALESCE(s.priority,2), s.id, c.rank""").fetchall()
 

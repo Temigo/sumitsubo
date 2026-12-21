@@ -7,18 +7,24 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
                   sync refuses a card that another profile wrote)
     sources.tsv   one line per source: id, priority, title, what the device needs for "readable",
                   then its tags (separated by \x1f) and its series
-    cards.tsv     one line per card, twelve tab-separated columns:
-                  0 id  1 kind (W word, K kanji, C collocation, X contrast, L listening)  2 item  3 rank
+    cards.tsv     one line per card, tab-separated columns:
+                  0 id  1 kind (W word, K kanji, C collocation, X contrast, L listening, P say it)  2 item  3 rank
                   4 first source  5 starting memory state "stability,difficulty,last day,due day" (empty: new)
                   6 occurrences "source:count,..."  7 head (word, kanji, collocation; X: the kind of contrast)
-                  8 reading (X: member item ids)  9 a list, items separated by \x1f (W, C, L: sentences
+                  8 reading (X: member item ids)  9 a list, items separated by \x1f (W, C, L, P: sentences
                   "source~place~text"; K: words "word~reading~meaning"; X: members
                   "head~word~reading~meaning~role~sentence")  10 meaning, senses separated by " | "
-                  11 extra (W: register; C: the hint; K: one sentence)
-                  12 "1" when it was saved in the reader
-                  13 about the head, parts separated by \x1f (W, L, C: its class, as "godan verb,
-                  transitive", then its kinds, as "four-character word"; K: the kanji's on readings,
-                  its kun readings, its strokes). A reader that does not know this column ignores it.
+                  11 extra (W: register; C: the hint; K: one sentence; P: other words that answer
+                  the same prompt, as "成果【せいか】、結論【けつろん】")
+                  12 flags: "1" when it was saved in the reader, "s" when the word is marked as one to say
+                  13 about the head, parts separated by \x1f (W, L, C, P: its class, as "godan verb,
+                  transitive", then its kinds, as "four-character word", then its family, as
+                  "〜率: 透過率 吸収率"; K: the kanji's on readings, its kun readings, its strokes, its
+                  family). A reader that does not know a part ignores it.
+                  A "say it" card (P) shows a sentence with the word left out and its meaning, and
+                  asks for the word. These cards come after every word card (the reader leaves one
+                  for another day when its word's reading card is due, which it must have seen by
+                  then), and contrast cards last. A reader from before 0.16 leaves P cards out.
 
     lists.tsv     the word lists the reader's Dictionary can save a looked-up word to, one name a line
     index.bin     what the device needs to schedule, a fixed 40 bytes per card in the order of cards.tsv,
@@ -37,11 +43,11 @@ import json
 import time
 from pathlib import Path
 
-from . import analyze, cards, config, contrast, db, memory
+from . import analyze, cards, config, contrast, db, families, memory, say
 
 FORMAT = 3            # 2: index.bin and occ.bin (the device no longer holds every card in memory)
 #                       3: the index carries where each card stands now and the order of new cards; tags and series; retention
-KIND = dict(word="W", kanji="K", colloc="C", listen="L")
+KIND = dict(word="W", kanji="K", colloc="C", listen="L", produce="P")
 T0, T1, R0, R1, R2, SEP = "\x01", "\x02", "\x03", "\x04", "\x05", "\x1f"
 
 
@@ -544,14 +550,23 @@ def _current(con) -> tuple[dict, int]:
     return replay_states(con, lines, upto), upto
 
 
-def _new_order(con, is_new) -> dict:
+SAY_SHARE = 3       # of the new cards, one in this many is a "say it" card while any wait (see _new_order)
+
+
+def _new_order(con, is_new, say_cards=frozenset()) -> dict:
     """The order in which new cards are introduced, over the whole library. Per card id, from 1.
 
-    First what the sources marked First need: every card whose word occurs in one of them, the
-    most frequent across those sources first, wherever the word was first met. Then the Normal
-    sources and then the Later ones, each group taken in turn, a card from each source at a time,
-    so that no source waits for another to be finished."""
-    first = [r[0] for r in con.execute("SELECT id FROM sources WHERE COALESCE(priority,2)=1")]
+    First what the sources marked First need, and the talks you will give: every card whose word
+    occurs in one of them, the most frequent across those sources first, wherever the word was first
+    met. Then the Normal sources and then the Later ones, each group taken in turn, a card from
+    each source at a time, so that no source waits for another to be finished. Within that, words of
+    one family are brought together (families.pull).
+
+    A "say it" card (only those in say_cards are in the deck) follows its word's reading card when
+    that is still new, which is the case for a talk's words. The others, whose words are already
+    under way, are spread through the queue, one to every SAY_SHARE cards, so that they neither
+    wait behind every new word nor hold the new words up."""
+    first = [r[0] for r in con.execute("SELECT id FROM sources WHERE COALESCE(priority,2)=1 OR COALESCE(talk,0)=1")]
     need: dict = {}
     if first:
         marks = ",".join("?" * len(first))
@@ -560,22 +575,45 @@ def _new_order(con, is_new) -> dict:
         for r in con.execute(f"""SELECT wk.kanji_id, SUM(o.n) FROM word_kanji wk JOIN occ o ON o.item_id=wk.word_id
                                  WHERE o.source_id IN ({marks}) GROUP BY wk.kanji_id""", first):
             need[("k", r[0])] = r[1]
-    top, rest = [], {}
+    top, rest, key_of, to_say, item_of = [], {}, {}, [], {}
     for c in con.execute("""SELECT c.id, c.kind, c.item_id, c.source_id, c.rank, COALESCE(s.priority,2) AS pr, i.freq
                             FROM cards c JOIN items i ON i.id=c.item_id LEFT JOIN sources s ON s.id=c.source_id
                             WHERE i.band<>'suspended' ORDER BY c.source_id, c.rank"""):
-        if not is_new(c["id"]):
+        if (c["kind"] == "produce" and c["id"] not in say_cards) or not is_new(c["id"]):
             continue
+        if c["kind"] == "produce":
+            to_say.append(c)
+            continue
+        if c["kind"] in ("word", "colloc"):
+            item_of[c["id"]] = c["item_id"]
         n = need.get(("k" if c["kind"] == "kanji" else "w", c["item_id"]), 0)
         if n or c["pr"] == 1:
-            top.append((-n, c["freq"] or 10**9, c["kind"] == "kanji", c["item_id"], c["id"]))
+            key = (-n, c["freq"] or 10**9, c["kind"] == "kanji", c["item_id"])
+            top.append(key + (0, c["id"]))
+            if c["kind"] in ("word", "colloc"):
+                key_of[c["item_id"]] = key
         else:
             rest.setdefault(c["pr"], {}).setdefault(c["source_id"], []).append(c["id"])
+    spread = []
+    for c in to_say:
+        if c["item_id"] in key_of:
+            top.append(key_of[c["item_id"]] + (1, c["id"]))      # straight after its word
+        else:
+            spread.append(c["id"])
     order = [t[-1] for t in sorted(top)]
     for pr in sorted(rest):
         queues = [rest[pr][s] for s in sorted(rest[pr], key=lambda s: s or 0)]
         for k in range(max(len(q) for q in queues)):
             order += [q[k] for q in queues if k < len(q)]
+    if (db.setting(con, "family_order") or "1") != "0":
+        order = families.pull(order, item_of, families.primary(con))
+    if spread:
+        mixed, waiting = [], list(spread)
+        for n, cid in enumerate(order):
+            mixed.append(cid)
+            if waiting and n % (SAY_SHARE - 1) == SAY_SHARE - 2:
+                mixed.append(waiting.pop(0))
+        order = mixed + waiting
     return {cid: n + 1 for n, cid in enumerate(order)}
 
 
@@ -608,7 +646,7 @@ def check_owner(con, deck_ini: str | None, force: bool = False) -> None:
                            "its reviews will then count for this profile.")
 
 
-KIND_CODE = dict(W=0, K=1, C=2, X=3, L=4)     # as enum Kind in lib/Sumitsubo/Deck.h
+KIND_CODE = dict(W=0, K=1, C=2, X=3, L=4, P=5)     # as enum Kind in lib/Sumitsubo/Deck.h
 
 
 def write_index(root: Path, index: list, states: dict | None = None, state_lines: int = 0) -> None:
@@ -677,15 +715,30 @@ def write(con, dest: Path | None = None) -> Path:
     from . import dictdata  # noqa: PLC0415
     dic = dictdata.Dictionary() if dictdata.db_path().exists() else None
 
-    def about(lemma, reading):                          # a word's class and kinds, from the dictionary
-        e = dic.lookup(lemma, reading) if dic else None
-        if not e or e.get("custom"):
-            return ""
-        return (dictdata.word_class(e.get("pos") or "") + SEP + (e.get("kinds") or "").replace(",", ", ")).strip(SEP)
+    family_of, family_of_kanji = families.texts(con)
 
-    def about_kanji(literal):                           # every reading of the kanji, and its strokes
-        k = dic.kanji(literal) if dic and len(literal) == 1 else None
-        return SEP.join((k["ons"] or "", k["kuns"] or "", str(k.get("strokes") or ""))) if k else ""
+    def about(lemma, reading, item_id):                 # a word's class and kinds, from the dictionary, and its family
+        e = dic.lookup(lemma, reading) if dic else None
+        e = e if e and not e.get("custom") else {}
+        return SEP.join((dictdata.word_class(e.get("pos") or ""), (e.get("kinds") or "").replace(",", ", "), _clean(family_of(item_id)))).rstrip(SEP)
+
+    def about_kanji(literal):                           # every reading of the kanji, its strokes, and its family
+        k = (dic.kanji(literal) if dic and len(literal) == 1 else None) or {}
+        return SEP.join((k.get("ons") or "", k.get("kuns") or "", str(k.get("strokes") or ""), _clean(family_of_kanji(literal)))).rstrip(SEP)
+    # Which "say it" cards the deck carries (say.for_deck): a word's reading card must be under way.
+    reads = {r["item_id"]: r["id"] for r in con.execute("SELECT id, item_id FROM cards WHERE kind IN ('word','colloc')")}
+    studied = {r[0] for r in con.execute("SELECT item_id FROM memory WHERE skill='word'")}
+
+    def word_is_new(item_id):
+        g = guid_of.get(reads.get(item_id))
+        if g is None:
+            return False
+        if g in states:
+            return states[g]["mem"] is None
+        return not seeds[g] if g in seeds else item_id not in studied
+    said = say.marked(con)
+    say_cards = say.for_deck(con, word_is_new, set(seeds))
+    also = say.alternatives(con)
     card_id = {}                                        # guid -> card id, for the order
     with open(root / "cards.tsv", "w", encoding="utf-8", newline="\n") as f:
         def line(*cols):
@@ -693,27 +746,33 @@ def write(con, dest: Path | None = None) -> Path:
             text = "\t".join(_clean(c) if i not in (9, 13) else str(c) for i, c in enumerate(cols)) + "\n"
             f.write(text)
             members = [int(x) for x in str(cols[8]).split(",") if x.strip().isdigit()] if cols[1] == "X" else []
-            index.append([cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], cols[12] == "1", at, members, 0])   # noqa: E501
+            index.append([cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], "1" in cols[12], at, members, 0])   # noqa: E501
             at += len(text.encode("utf-8"))
-        for c in con.execute("SELECT c.* FROM cards c JOIN items i ON i.id=c.item_id WHERE i.band<>'suspended' ORDER BY c.source_id, c.rank"):
-            v = cards.view(con, c)
+        for c in con.execute("SELECT c.* FROM cards c JOIN items i ON i.id=c.item_id WHERE i.band<>'suspended' ORDER BY c.kind='produce', c.source_id, c.rank").fetchall():
+            if c["kind"] == "produce" and c["id"] not in say_cards:
+                continue                                           # it waits on the desktop for its turn
+            v = cards.view(con, c, also)
             k = KIND[v["kind"]]
-            skill = "listen" if v["kind"] == "listen" else ("word" if v["kind"] == "colloc" else v["kind"])
             it = con.execute("SELECT kind FROM items WHERE id=?", (v["item_id"],)).fetchone()
-            seed = _seed(con, v["guid"], v["item_id"], "listen" if v["kind"] == "listen" else it["kind"])
+            seed = _seed(con, v["guid"], v["item_id"], v["kind"] if v["kind"] in cards.OWN_SKILL else it["kind"])
             seeds.setdefault(v["guid"], seed)
             card_id[v["guid"]] = v["id"]
             sents = SEP.join(_sentence(con, s, v["item_id"]) for s in v["sentences"])
             con.execute("UPDATE device_cards SET sentences=? WHERE guid=?", (",".join(str(s["id"]) for s in v["sentences"]), v["guid"]))
             first = "1" if v["item_id"] in wanted else ""          # saved in the reader: before every other new card
+            first += "s" if v["item_id"] in said else ""           # marked as a word to say
             if k in "WL":
                 with_card.add(v["item_id"]) if k == "W" else None
                 line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [v["item_id"]]),
-                     v["lemma"], v["reading"], sents, v["gloss"], v["register"] or "", first, about(v["lemma"], v["reading"]))
+                     v["lemma"], v["reading"], sents, v["gloss"], v["register"] or "", first, about(v["lemma"], v["reading"], v["item_id"]))
+            elif k == "P":
+                line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [v["item_id"]]),
+                     v["lemma"], v["reading"], sents, v["gloss"], "、".join(f"{w}【{r}】" for w, r in v["also"]), "s",
+                     about(v["lemma"], v["reading"], v["item_id"]))
             elif k == "C":
                 with_card.add(v["item_id"])
                 line(v["guid"], k, v["item_id"], v["rank"], v["source_id"] or 0, seed, _occ(con, [v["item_id"]]),
-                     v["lemma"], v["reading"], sents, v["gloss"], v["hint"] or "", first, about(v["lemma"], v["reading"]))
+                     v["lemma"], v["reading"], sents, v["gloss"], v["hint"] or "", first, about(v["lemma"], v["reading"], v["item_id"]))
             else:   # kanji in context: the words that use this reading, the one from your source first
                 words = SEP.join(f"{w['lemma']}~{w['reading']}~{_clean(w['gloss']).replace('~', '-')}" for w in v["words"])
                 large.update(v["words"][0]["lemma"] if v["words"] else v["lemma"])
@@ -758,7 +817,7 @@ def write(con, dest: Path | None = None) -> Path:
             f.write("\t".join(str(x) for x in (s["id"], s["priority"] or 2, _clean(s["title"]), total, round(fixed * 1000),
                                                 round((added or {}).get("readable", 0) * 10), started[0] or 0, started[1] or 0,
                                                 SEP.join(_clean(t) for t in db.tags_of(con, s["id"])), _clean(s["series"]))) + "\n")
-    order = _new_order(con, is_new)
+    order = _new_order(con, is_new, say_cards)
     after = len(order)
     for rec in index:                                   # contrast cards come after every other new card
         if rec[0] in card_id:
@@ -802,8 +861,8 @@ def read_log(con, text: str) -> dict:
         handled = 0                         # a shorter log is another log (a new card, a reset): all of it is new
     sch = _scheduler(con)
     at = lambda d: dt.datetime(1970, 1, 1, 12, tzinfo=dt.timezone.utc) + dt.timedelta(days=d)   # noqa: E731
-    cards, stats = {}, dict(reviews=0, cards=0, unknown=0, suspended=0, known=0, bad=0, contrast=0, last_day=0)
-    marks = []
+    cards, stats = {}, dict(reviews=0, cards=0, unknown=0, suspended=0, known=0, bad=0, contrast=0, last_day=0, say=0, unsay=0)
+    marks, says = [], []
     per_day: dict = {}
     for number, line in enumerate(lines):
         c = line.strip().split(",")
@@ -834,8 +893,10 @@ def read_log(con, text: str) -> dict:
             st, df, last, due = float(c[3]), float(c[4]), int(c[5]), int(c[6])
             entry[0] = Card(state=State.Review, step=None, stability=st, difficulty=df, last_review=at(last), due=at(due)) if st > 0 else Card()
             entry[2] = max(0, entry[2] - 1)                    # a take-back cancels the verdict before it
-        elif what in ("suspend", "known") and row["item_id"]:
+        elif what in ("suspend", "known") and row["item_id"] and row["skill"] != "produce":   # of a "say it" card they would speak of reading the word
             marks.append((row["item_id"], what))
+        elif what in ("say", "unsay") and row["item_id"] and number >= handled:      # once: the desktop may have changed its mind since
+            says.append((row["item_id"], what))
         elif what == "bad" and len(c) >= 4 and number >= handled and c[3].isdigit():
             ids = [int(x) for x in (row["sentences"] or "").split(",") if x]
             s = con.execute("SELECT source_id, text FROM sentences WHERE id=?", (ids[int(c[3])],)).fetchone() if int(c[3]) < len(ids) else None
@@ -863,6 +924,9 @@ def read_log(con, text: str) -> dict:
         if item:
             analyze.set_status(con, item_id, "ignored" if what == "suspend" else "known")
             stats["suspended" if what == "suspend" else "known"] += 1
+    for item_id, what in says:
+        say.mark(con, item_id, what == "say")
+        stats[what] += 1
     analyze.rebuild_cards(con)
     return stats
 
@@ -1116,6 +1180,7 @@ def told(st: dict | None, saved: dict | None) -> list[str]:
     if st:
         extra = [f"{st['contrast']} contrast cards" if st["contrast"] else "", f"{st['suspended']} suspended" if st["suspended"] else "",
                  f"{st['known']} marked known" if st["known"] else "", f"{st['bad']} sentences marked bad and taken off their cards" if st["bad"] else "",
+                 f"{st['say']} marked as words to say" if st.get("say") else "", f"{st['unsay']} no longer to say" if st.get("unsay") else "",
                  f"{st['unknown']} lines were for cards no longer here" if st["unknown"] else ""]
         out.append(f"Took in {st['reviews']} reviews of {st['cards']} cards from the device" + "".join("; " + e for e in extra if e) + ".")
     else:

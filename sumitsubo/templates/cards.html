@@ -9,8 +9,9 @@
 <h3>Kind</h3>
 {% set st = state if state not in ('', 'suspended') else 'learn' %}
 {{ f('All kinds', none, not kind and state != 'suspended', '/cards?state=' ~ st ~ keep) }}
-{% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening')] %}{{ f(label, counts.get(val, 0), kind == val, '/cards?state=' ~ st ~ '&kind=' ~ val ~ keep) }}{% endfor %}
+{% for val, label in [('word', 'Word'), ('kanji', 'Kanji'), ('colloc', 'Collocation'), ('listen', 'Listening'), ('produce', 'Say it')] %}{{ f(label, counts.get(val, 0), kind == val, '/cards?state=' ~ st ~ '&kind=' ~ val ~ keep) }}{% endfor %}
 {{ f('Contrast', counts.contrast, kind == 'contrast', '/cards?kind=contrast') }}
+{{ f('Families', counts.families, false, '/families') }}
 {% endblock %}
 {% block main %}
 {% if marked or contrasts is not none %}<div class="toolbar"><h1>Cards</h1></div>
@@ -29,15 +30,17 @@
       {% if c.other_readings %}<div class="small mute">Also read {{ c.other_readings|join('、') }}</div>{% endif %}</div>
     <div class="row small mute">{{ c.label }} {{ m.chip(c) }}{% if c.register %}<span class="tag">{{ c.register }}</span>{% endif %}<a href="/source/{{ c.source_id }}">{{ c.source }}</a></div>
     <div class="row acts"><button onclick="setStatus({{ c.item_id }}, 'known', this)">I know this {{ 'reading' if c.kind == 'kanji' else 'word' }}</button><button onclick="setStatus({{ c.item_id }}, 'ignored', this)">Suspend this {{ 'reading' if c.kind == 'kanji' else 'word' }}</button></div>
+    {% if c.kind in ('word', 'produce') %}<label class="row small"><input type="checkbox" {{ 'checked' if c.said }} onchange="setSay({{ c.item_id }}, this.checked)" style="width:16px;height:16px"> I need to say this</label>{% endif %}
   </div>
   <div style="min-width:0">
   {% if c.kind == 'kanji' %}<div class="label">Words it is shown in</div>
     {% for w in c.words %}<div class="setrow"><span><span class="serif" style="font-size:16px">{{ w.lemma }}</span>【{{ w.reading }}】 <span class="mute small">{{ w.gloss }}</span></span></div>{% endfor %}
   {% else %}<div class="label">Its sentences, shown in turn at review</div>
-    {% for x in c.sentences %}<div class="setrow"><span><span class="ja serif" style="display:block;font-weight:500">{{ x.parts[0] }}<b{% if c.kind == 'colloc' %} class="hidden"{% endif %}>{{ x.parts[1] }}</b>{{ x.parts[2] }}{{ m.reg(x.register) }}</span>
+    {% for x in c.sentences %}<div class="setrow"><span><span class="ja serif" style="display:block;font-weight:500">{{ x.parts[0] }}<b{% if c.kind in ('colloc', 'produce') %} class="hidden"{% endif %}>{{ x.parts[1] }}</b>{{ x.parts[2] }}{{ m.reg(x.register) }}</span>
       <span class="small mute">{{ x.source or c.source }}{% if x.location %} &middot; {{ x.location }}{% endif %}</span></span>
       {% if x.clip %}<audio controls preload="none" src="/clip/{{ x.id }}" style="max-width:150px"></audio>{% endif %}<button class="tiny" onclick="badSentence({{ x.id }}, this)">Bad sentence</button></div>{% endfor %}
     {% if c.hint %}<div class="small mute" style="padding-top:8px">Hint while young: {{ c.hint }}</div>{% endif %}
+    {% if c.kind == 'produce' %}<div class="small mute" style="padding-top:8px">Asked with: {{ c.prompt }}{% if c.also %} &middot; also accepted: {% for w, r in c.also %}{{ w }}【{{ r }}】{{ '、' if not loop.last }}{% endfor %}{% endif %}</div>{% endif %}
   {% endif %}
   </div>
 </section>

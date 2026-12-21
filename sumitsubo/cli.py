@@ -1,9 +1,9 @@
-"""Command line: profile, setup, serve, paper, deck, sync, card-setup, add, status, score, export-anki, pack, glossary, pairs, priority, contrast, frequency, import, level."""
+"""Command line: profile, setup, serve, paper, deck, sync, card-setup, add, status, score, export-anki, pack, glossary, pairs, priority, say, talk, families, contrast, frequency, import, level."""
 import argparse
 import json
 from pathlib import Path
 
-from . import analyze, cards, config, db, dictdata, frequency, imports, ingest, memory
+from . import analyze, cards, config, db, dictdata, families, frequency, imports, ingest, memory, say
 
 
 def _engine():
@@ -67,7 +67,7 @@ def main(argv=None):
     s.add_argument("out")
     s.add_argument("--source", type=int, action="append", help="source number (see status); repeat for several")
     s.add_argument("--tag", action="append", help="include every source with this tag; repeat for several")
-    s.add_argument("--kind", action="append", choices=["word", "listen", "kanji"], help="only these card kinds")
+    s.add_argument("--kind", action="append", choices=["word", "listen", "kanji", "colloc", "produce"], help="only these card kinds (produce: the \"say it\" cards)")
     s.add_argument("--deck", default="Sumitsubo", help="name of the Anki deck (default: Sumitsubo)")
     s.add_argument("--one-deck", action="store_true", help="put everything in one deck instead of a sub-deck per source")
     s.add_argument("--mature", action="store_true", help="also write mature cards (in Anki they would start as new)")
@@ -80,6 +80,13 @@ def main(argv=None):
     s.add_argument("file")
     s = sub.add_parser("priority", help="set a source's priority: 1 first, 2 normal, 3 later")
     s.add_argument("source", type=int), s.add_argument("n", type=int, choices=(1, 2, 3))
+    s = sub.add_parser("say", help="mark words as ones you need to say: each gets a card that asks for the Japanese. Without a word, list them")
+    s.add_argument("words", nargs="*"), s.add_argument("--off", action="store_true", help="take the mark back")
+    s = sub.add_parser("talk", help="say that a source is the script of a talk you will give: its words come first and are marked as ones to say")
+    s.add_argument("source", type=int), s.add_argument("--date", help="the day of the talk, as 2027-02-20")
+    s.add_argument("--off", action="store_true", help="it is no longer one")
+    s = sub.add_parser("families", help="list the word families of your sources, or the one a block or a word is in")
+    s.add_argument("block", nargs="?", default="")
     sub.add_parser("contrast", help="list the contrast cards")
     s = sub.add_parser("frequency", help="load a word frequency list; without a file, download Jiten's once")
     s.add_argument("file", nargs="?", help="a CSV file or a frequency dictionary in Yomitan format (.zip)")
@@ -255,7 +262,7 @@ def main(argv=None):
                 print(f"[error] {r['title']}: {r['message']}")
                 return 1
             n = {k: v for k, v in con.execute("SELECT kind, COUNT(*) FROM cards WHERE source_id=? GROUP BY kind", (sid,))}
-            print(f"[done] {r['title']}: {r['n_sentences']} sentences; cards: {n.get('word', 0)} word, "
+            print(f"[done] {r['title']}: {r['n_sentences']} sentences; cards: {n.get('word', 0) + n.get('colloc', 0)} word, "
                   f"{n.get('listen', 0)} listening, {n.get('kanji', 0)} kanji")
             print("  when added:", _line(json.loads(r["added_score"])))
     elif a.cmd == "status":
@@ -295,13 +302,56 @@ def main(argv=None):
         with db.session() as con:
             con.execute("UPDATE sources SET priority=? WHERE id=?", (a.n, a.source))
         print(f"Source {a.source}: priority {analyze.PRIORITY[a.n].lower()}.")
+    elif a.cmd == "say":
+        with db.session() as con:
+            for w in a.words:
+                found = say.find(con, w)
+                if not found or not found[0]["met"]:
+                    print(f"{w}: not a word of your sources.")
+                    continue
+                say.mark(con, found[0]["id"], not a.off)
+                print(f"{found[0]['lemma']}【{found[0]['reading']}】: " + ("no longer to say." if a.off else "to say."))
+            if a.words:
+                analyze.rebuild_cards(con)
+            n = say.counts(con)
+            print(f"{n['marked']} words to say: {n['mature']} mature, {n['young']} young, {n['new']} not started; "
+                  f"up to {say.cap(con)} are learned at one time.")
+            if not a.words:
+                for r in con.execute("""SELECT i.lemma, i.reading, i.gloss, s.origin FROM say s JOIN items i ON i.id=s.item_id
+                                        WHERE s.off=0 ORDER BY s.ts, i.id"""):
+                    print(f"  {r['lemma']}【{r['reading']}】 {say.prompt(r['gloss'])}" + ("   (from a talk)" if (r["origin"] or "").startswith("talk:") else ""))
+    elif a.cmd == "talk":
+        with db.session() as con:
+            src = con.execute("SELECT title FROM sources WHERE id=? AND status='done'", (a.source,)).fetchone()
+            if not src:
+                raise SystemExit(f"There is no finished source {a.source}. `sumitsubo status` lists them.")
+            try:
+                say.set_talk(con, a.source, not a.off, a.date)
+            except ValueError:
+                raise SystemExit(f"{a.date} is not a date. Write it as 2027-02-20.") from None
+            analyze.rebuild_cards(con)
+            f = say.figures(con, a.source)
+            if not f:
+                print(f"{src['title']}: no longer a talk you will give.")
+            else:
+                left = f"; {f['days']} days left" + (f", {f['pace']} to start each day" if f["pace"] else "") if f["days"] is not None and f["days"] > 0 else ""
+                print(f"{src['title']}: a talk you will give. {f['words']} words to say, {f['started']} started, {f['pct']}% sayable today{left}.")
+    elif a.cmd == "families":
+        with db.session() as con:
+            rows, total = families.listing(con, 40 if not a.block else 10**6, 0, a.block)
+            for f in rows:
+                print(f"{f['label']}  {f['n']}  " + " ".join(m["lemma"] for m in f["members"][:12 if not a.block else 10**6]))
+            print(f"{total} families." if not a.block else "" if rows else "No family with that block or word.")
     elif a.cmd == "contrast":
         from . import contrast  # noqa: PLC0415
         with db.session() as con:
             for c in contrast.listing(con):
                 print(f"{c['kind_label']:28s} " + ("  ".join(f"{m['lemma']}({m['reading']})" for m in c["members"])))
     elif a.cmd == "glossary":
-        print(f"Loaded {dictdata.add_glossary(a.file)} terms. Reprocess a source to apply them to it.")
+        n = dictdata.add_glossary(a.file)
+        with db.session() as con:
+            changed = analyze.apply_glossary(con)
+        print(f"Loaded {n} terms; {changed} words you already have took their meaning. Read a source again to find terms that were not words before.")
     elif a.cmd == "frequency":
         try:
             f = frequency.install(a.file, a.refresh)

@@ -15,7 +15,7 @@ How the desktop program works, in more detail than the [README](../README.md).
 
 ## The cards
 
-You do not design cards in Sumitsubo. There are five kinds, each made automatically from your own
+You do not design cards in Sumitsubo. There are six kinds, each made automatically from your own
 sources, and each aimed at something a plain word-and-meaning flashcard does not train.
 
 | Card | Front | Back | What it trains |
@@ -25,9 +25,10 @@ sources, and each aimed at something a plain word-and-meaning flashcard does not
 | **Kanji in context** | One kanji with words you have met that use it | That reading, the words' readings and meanings | A kanji as a reading inside real words, one reading at a time |
 | **Collocation** | A sentence with the verb hidden: 仮説を＿＿. The English is shown too while the card is New or Young, and dropped once it is Mature | The full sentence and meaning | Which verb goes with which noun, the step from intermediate to advanced |
 | **Contrast** | Two to four things that are easily confused, side by side | What tells them apart | Kanji that look alike (検 験), readings of one kanji (出: しゅつ, だ), words that sound the same (構成, 較正), and keigo (言う, おっしゃる, 申す) |
+| **Say it** | A sentence with the word left out, and its meaning. Only for words you marked | The word, its reading, and other words that would also answer | Producing the word, for a talk you give, not only recognising it |
 
-Every kind keeps its own memory state. Listening to a word, reading it, and telling it from its
-look-alike are learned and scheduled separately.
+Every kind keeps its own memory state. Listening to a word, reading it, saying it, and telling it
+from its look-alike are learned and scheduled separately.
 
 **Contrast cards are shown sparingly.** By default one appears only after you have mixed its items
 up; you can instead have them appear once you have met all of the items, or never.
@@ -54,6 +55,75 @@ For reading and listening, what matters about keigo is recognising who is doing 
   short hand-written table of the verbs that have their own forms (言う, 行く, いる, する, 見る,
   食べる, 知る and others). A card is made once you have met one of the three.
 
+### Words you need to say
+
+Reading a word and saying it are learned apart, and practice on one carries over to the other only
+in part. A **Say it** card asks the other way round: it shows a sentence from your sources with the
+word left out and the word's meaning, and you say the Japanese aloud, then turn the card and judge
+yourself. These cards cost more effort than reading cards, so they are made only for the words you
+ask for.
+
+- **Mark a word** with the box *I need to say this* on its card (Library, Cards), with
+  `sumitsubo say 較正 再現性`, or on the reader, in a word card's menu. Take the mark back the same way.
+- **The prompt is the dictionary's meaning**, its first two senses. Where the dictionary's first
+  sense is not your field's (較正 is "proofreading" before it is "calibration"), a glossary entry
+  gives the word your own meaning, on all its cards (`sumitsubo glossary`, or *Settings,
+  Dictionaries*).
+- **Sentences are chosen for the purpose.** One in which the word occurs twice would give it away,
+  and one with too little left once the word is out is no help; both are passed over. A word with
+  no sentence that will do is asked with its meaning alone.
+- **Other answers are named.** For "result", 結果 and 成果 both answer. The back of the card lists
+  up to three other common words of your sources that share a wording of the meaning, so that a
+  reasonable other answer is not counted as a miss. The list is mechanical and can include a word
+  that does not fit; your own judgement decides.
+- **They are held back.** A card waits until its word's reading card has been started, and at most
+  150 are being learned at one time (*Reader, Study settings*); a card that becomes Mature makes
+  room for the next. Of each day's new cards, about one in three is a Say it card while any wait.
+  On the day a word's reading card is due, its Say it card is left for another day.
+
+### A talk you will give
+
+The quickest way to know which words you need to say is to start from a talk you will give.
+
+1. **Get the script into Japanese.** Take a talk you already give, or your notes for one, translate
+   it (a machine translation that a colleague has corrected is enough), and save it as a text
+   file, one sentence or paragraph a line. Sumitsubo does not translate.
+2. **Add it as a source** like any other, then open it, press *Edit*, tick *A talk I will give*
+   and set the day if there is one. Or: `sumitsubo talk 12 --date 2027-02-20`.
+
+From then on:
+
+- **Its words come first** among the new cards, as with a source marked *Study: first*.
+- **Every word in it that your level does not cover is marked as one to say.** Their Say it
+  cards do not wait for the reading card to be started (you need them by a date); each comes
+  after its reading card, on a later day. Take the mark off the words you do not need: a talk does not put
+  back a mark you took off.
+- **The source shows two figures**: how much of it you can read today, and how much you can say:
+  over the words marked, each counted as often as the talk uses it, the chance that you produce it
+  today. With a day set, it also shows the days left and how many words a day that asks you to start.
+
+When the talk is given, untick the box. The marks that came from it go, with their cards; words
+you marked yourself stay.
+
+### Word families
+
+Technical Japanese builds its terms from a small number of productive pieces: 反射率, 透過率 and
+吸収率 are a word each plus 率; 不安定 and 不連続 are 不 plus a word; 後方散乱 and 多重散乱 share
+散乱. If you know the subject you do not need the ideas, only the labels, and a label is cheaper
+to learn beside its relatives.
+
+- **A family** is three or more words of your sources built on one block: a word plus a
+  one-character suffix or prefix, or two words joined. *Library, Cards, Families* lists them,
+  coloured by how well you know each word; `sumitsubo families 率` shows one.
+- **New words of a family arrive close together.** After a word, up to two of its relatives that
+  were due within the next 120 places are brought up to follow it. The order by frequency and by
+  priority otherwise stands. *Related words together* in the Study settings turns this off.
+- **On the reader**, the answer of a word names its block and up to five relatives
+  ("〜率: 透過率 吸収率"), and a kanji card does the same when the kanji is such a block.
+
+Families come from how words are written, not from what they mean, so a block can gather words
+that are related only in form.
+
 ### How this differs from a deck tool
 
 This is how we understand the tools most learners use; each does its own job well.
@@ -61,7 +131,7 @@ This is how we understand the tools most learners use; each does its own job wel
 | | Plain Anki | Renshuu | Sumitsubo |
 |---|---|---|---|
 | Where cards come from | You make them, or download a shared deck | Its own vocabulary, kanji, grammar and sentence schedules | Your own talks, papers and books |
-| Card design | Yours to design and maintain | Fixed by the site, with many options | Fixed: five kinds, no options to tune |
+| Card design | Yours to design and maintain | Fixed by the site, with many options | Fixed: six kinds, no options to tune |
 | Sentences on a card | Whatever the deck author put there | The site's example sentences | Sentences from your sources, several per word, rotating |
 | Kanji | A separate deck, usually by meaning | Per kanji, with its readings | Per reading, inside words you have met |
 | Confusable items | Not connected to each other | Not grouped into cards | Contrast cards, built from what you have met |
@@ -127,13 +197,13 @@ section you are in.
 
 - **Library.** *Sources*: one line a source with how readable it is today, the chosen source on
   top. *Cards*: one line a card, the chosen card on top with its word and every sentence it can be
-  shown with; filters for state, kind and source; Contrast cards and what you suspended or marked
-  by hand are views of the same page. *Add a source*: a link, a file, text, or page photos.
+  shown with; filters for state, kind and source; Contrast cards, word families and what you
+  suspended or marked by hand are views of the same page. *Add a source*: a link, a file, text, or page photos.
   "Check difficulty only" shows how readable something is without adding it.
 - **Statistics.** *Overview*, *Kanji* (every kanji by JLPT level, coloured by how well you know
   it), *Reviews* (twelve weeks day by day, what falls due, totals by month).
-- **Reader.** *Sync*, *Study* (new cards a day, when contrast cards appear), *Books*, and *New
-  card* (set up a card for the device).
+- **Reader.** *Sync*, *Study* (new cards a day, when contrast cards appear, how many words to say
+  are learned at one time), *Books*, and *New card* (set up a card for the device).
 - **Settings.** *General* (your level), *Dictionaries*, *Imports*, *Engines*.
 
 On a card, **I know this** and **Suspend** act on the word or kanji reading, everywhere. **Bad
@@ -458,6 +528,10 @@ sumitsubo add "https://www.youtube.com/watch?v=..." --tags "physics/detector, se
     sumitsubo glossary physics.tsv                 # term <TAB> reading <TAB> meaning
     sumitsubo pairs lab-pairs.tsv                  # collocations: noun <TAB> particle <TAB> verb
     sumitsubo priority 3 1                         # source 3 first
+    sumitsubo say 較正 再現性                        # words you need to say: each gets a card that asks for it (--off takes it back)
+    sumitsubo say                                  # list them
+    sumitsubo talk 12 --date 2027-02-20            # source 12 is a talk you will give: its words first, and marked to say (--off)
+    sumitsubo families                             # word families; families 率 for one block or word
     sumitsubo contrast                             # list the contrast cards
     sumitsubo frequency                            # download the frequency list once, or: frequency FILE
     sumitsubo import core.apkg                     # progress from an Anki deck, with its review history
@@ -495,6 +569,9 @@ on the source's page; add real field terms to a glossary and process the source 
 - A kanji's JLPT level comes from Jonathan Waller's lists, which are unofficial (no official list exists). A kanji not on them falls back to KANJIDIC's older four-level scale.
 - Words whose reading cannot be split by kanji (今日, 大人, 日本) produce no kanji-reading items.
 - Grammar points are not detected. Short kana-only grammatical expressions are set aside.
+- A "say it" card asks with the dictionary's first two senses, which may not be the sense your
+  sentence uses; a glossary entry replaces them. The other answers it accepts, and word families,
+  are found mechanically (shared wordings, shared written pieces) and can be off.
 - Coverage counts content words as the parser reports them; particles and names are left out.
 - Page photos: one page per photo. A photo of an open book (two pages) is not split, and a sideways
   photo must be turned with the "Turn" button. A reading printed in the line itself, as in

@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}
+{% block title %}Families · Sumitsubo{% endblock %}
+{% block main %}
+<form class="toolbar" method="get"><h1>Families</h1>
+  <input type="search" name="q" value="{{ q }}" placeholder="A block or a word" aria-label="Search families" style="width:200px">
+  <a class="btn" href="/cards">Cards</a>
+</form>
+{% if rows %}<section class="list">{% for f in rows %}
+<div class="lrow" style="grid-template-columns:110px minmax(0,1fr) 50px;align-items:start;padding-top:12px;padding-bottom:12px">
+  <span><span class="serif" style="font-size:22px;line-height:1.2">{{ f.label }}</span><span class="small mute" style="display:block">{{ f.meaning }}</span></span>
+  <span class="ja" style="line-height:1.9">{% for w in f.members[:24] %}<a class="state {{ w.band }}" href="/cards?q={{ w.lemma|urlencode }}&state=all" title="{{ w.reading }} · {{ w.gloss }}" style="text-decoration:none;margin-right:6px">{{ w.lemma }}</a>{% endfor %}{% if f.n > 24 %}<span class="small mute" style="white-space:nowrap">and {{ f.n - 24 }} more</span>{% endif %}</span>
+  <span class="pct">{{ f.n }}</span>
+</div>{% endfor %}</section>
+{% else %}<div class="box mute">{{ 'No family with that block or word.' if q else 'No families yet: they appear once your sources hold three words built on one block.' }}</div>{% endif %}
+{{ m.pages(pager) }}
+{% endblock %}
