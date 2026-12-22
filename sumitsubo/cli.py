@@ -58,6 +58,7 @@ def main(argv=None):
     s.add_argument("--series", default=""), s.add_argument("--media", help="recording that goes with a subtitle file")
     s.add_argument("--pages", action="store_true", help="a PDF picture book: send its pages to the reader as they are, with word lookup on them")
     s.add_argument("--skip-pages", default="", metavar="PAGES", help='pages of a PDF whose text is not read, as "2,11-12" (with --pages the guide, colophon and licence pages are left out already)')
+    s.add_argument("--book", action="store_true", help="a PDF paper or article: send its text to the reader as a book, with figures, tables and equations as pictures")
     s.add_argument("--reader", action="store_true", help="also send the book to the reader device at the next sync (Aozora Bunko links; EPUB, text and Markdown files)")
     sub.add_parser("status", help="list sources with their difficulty")
     sub.add_parser("tidy", help="check the sentences already in the library: remove stray symbols, set aside reference entries and other text that is not a sentence")
@@ -86,7 +87,14 @@ def main(argv=None):
     s.add_argument("source", type=int), s.add_argument("--date", help="the day of the talk, as 2027-02-20")
     s.add_argument("--off", action="store_true", help="it is no longer one")
     s = sub.add_parser("cover", help="give the book of a source a cover for the reader: a picture, or without one a cover set from its title")
-    s.add_argument("source", type=int), s.add_argument("picture", nargs="?", help="a picture file (JPEG, PNG, ...)")
+    s.add_argument("source", type=int, nargs="?"), s.add_argument("picture", nargs="?", help="a picture file (JPEG, PNG, ...)")
+    s.add_argument("--all", action="store_true", help="every book that has no cover gets one set from its title; books with a cover are left as they are")
+    s = sub.add_parser("book", help="the book a PDF source sends to the reader: its text set again (the default), its pages as pictures, or none")
+    s.add_argument("source", type=int), s.add_argument("--pages", action="store_true"), s.add_argument("--none", action="store_true")
+    s = sub.add_parser("stop", help="stop the browser interface of this profile (--all: of every profile)")
+    s.add_argument("--all", action="store_true"), s.add_argument("--force", action="store_true", help="also while a source is being read")
+    s = sub.add_parser("restart", help="stop the browser interface and start it again as it was started (--all: of every profile), as after an update")
+    s.add_argument("--all", action="store_true"), s.add_argument("--force", action="store_true", help="also while a source is being read")
     s = sub.add_parser("families", help="list the word families of your sources, or the one a block or a word is in")
     s.add_argument("block", nargs="?", default="")
     s = sub.add_parser("grammar", help="the grammar list of a source: the patterns it uses, how often, with a sentence of its own")
@@ -122,6 +130,15 @@ def main(argv=None):
     known = {p["name"] for p in config.profiles()}
     if config.profile() not in known:
         raise SystemExit(f"There is no profile named {config.profile()}. Create it with: sumitsubo profile add {config.profile()}")
+    if a.cmd in ("stop", "restart"):
+        from . import server  # noqa: PLC0415
+        try:
+            n = server.restart(a.all, a.force) if a.cmd == "restart" else len(server.stop(a.all, a.force))
+        except RuntimeError as e:
+            raise SystemExit(str(e)) from None
+        if not n:
+            print("No interface is running" + ("." if a.all else f" for {config.profile() or 'the default profile'}. (--all looks at every profile.)"))
+        return
     if a.cmd == "profile":
         if a.action == "add":
             if not a.name:
@@ -267,7 +284,7 @@ def main(argv=None):
     elif a.cmd == "add":
         dic, parser = _engine()
         with db.session() as con:
-            sid = ingest.add(con, a.target, text=a.text, title=a.title, tags=a.tags, series=a.series, media=a.media, reader=a.reader, pages=a.pages, skip=a.skip_pages)
+            sid = ingest.add(con, a.target, text=a.text, title=a.title, tags=a.tags, series=a.series, media=a.media, reader=a.reader, pages=a.pages, skip=a.skip_pages, book=a.book)
         ingest.process(sid, dic, parser)
         with db.session() as con:
             r = con.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
@@ -333,8 +350,44 @@ def main(argv=None):
                 for r in con.execute("""SELECT i.lemma, i.reading, i.gloss, s.origin FROM say s JOIN items i ON i.id=s.item_id
                                         WHERE s.off=0 ORDER BY s.ts, i.id"""):
                     print(f"  {r['lemma']}【{r['reading']}】 {say.prompt(r['gloss'])}" + ("   (from a talk)" if (r["origin"] or "").startswith("talk:") else ""))
+    elif a.cmd == "book":
+        with db.session() as con:
+            s = con.execute("SELECT * FROM sources WHERE id=? AND status='done'", (a.source,)).fetchone()
+            path = ingest.pdf_path(s) if s else None
+            if not path:
+                raise SystemExit(f"Source {a.source} is not a finished PDF source whose file is still in the data folder.")
+            if a.none:
+                opts = {k: v for k, v in json.loads(s["options"] or "{}").items() if k not in ("pages", "reflow", "page_count", "book_stats", "book_note")}
+                con.execute("UPDATE sources SET book=NULL, to_reader=0, options=? WHERE id=?", (json.dumps(opts), a.source))
+                print("No book is sent for this source.")
+            else:
+                try:
+                    up = ingest.pdf_book(s, path, "pages" if a.pages else "text")
+                except ValueError as e:
+                    raise SystemExit(str(e)) from None
+                con.execute("UPDATE sources SET book=?, options=?, to_reader=1 WHERE id=?", (up["book"], up["options"], a.source))
+                b = json.loads(up["options"]).get("book_stats")
+                print(f"{Path(up['book']).name}: " + (f"{b['chapters']} chapters, {b['paragraphs']} paragraphs, {b['figures']} figures and tables, {b['equations']} equations "
+                                                       f"and {b['unnamed']} unreadable paragraphs as pictures." if b else "its pages as pictures.") + " It goes to the reader at the next sync.")
     elif a.cmd == "cover":
         from . import covers  # noqa: PLC0415
+        if a.all:
+            with db.session() as con:
+                done = 0
+                for r in con.execute("SELECT id, title, book FROM sources WHERE book IS NOT NULL AND status='done' ORDER BY id").fetchall():
+                    p = config.resolve(r["book"])
+                    if not p or p.suffix.lower() != ".epub" or not p.exists() or covers.has(p):
+                        continue
+                    try:
+                        covers.set_for(con, r["id"])
+                        done += 1
+                        print(f"  {r['id']}  {r['title']}")
+                    except (ValueError, OSError) as e:
+                        print(f"  {r['id']}  {r['title']}: {e}")
+                print(f"{done} books were given a cover." + (" They go to the reader at the next sync." if done else " Every book that can have one has one."))
+            return
+        if a.source is None:
+            raise SystemExit("Name a source (`sumitsubo status` lists them), or use --all.")
         with db.session() as con:
             try:
                 p = covers.set_for(con, a.source, Path(a.picture).expanduser().read_bytes() if a.picture else None)

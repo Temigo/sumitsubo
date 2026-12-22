@@ -1,4 +1,5 @@
 """The browser interface: add sources, watch the queue, browse the library and its cards, settings."""
+import html
 import json
 import os
 import queue
@@ -265,7 +266,8 @@ def add_page(request: Request, way: str = "link", note: str = ""):
 @app.post("/add")
 async def add(request: Request, target: str = Form(""), text: str = Form(""), title: str = Form(""), tags: str = Form(""),
               series: str = Form(""), upload: UploadFile | None = File(None), media: UploadFile | None = File(None),
-              action: str = Form("add"), reader: str = Form(""), pages: str = Form(""), skip: str = Form(""), kept_media: str = Form("")):
+              action: str = Form("add"), reader: str = Form(""), pages: str = Form(""), skip: str = Form(""), kept_media: str = Form(""),
+              book: str = Form("")):
     up_path, media_path = _save_upload(upload, "media"), _save_upload(media, "media")
     media_path = str(media_path) if media_path else None
     if not media_path and kept_media and Path(kept_media).resolve().is_relative_to(config.data_dir().resolve()):
@@ -288,7 +290,7 @@ async def add(request: Request, target: str = Form(""), text: str = Form(""), ti
         return back(request)
     with db.session() as con:
         sid = ingest.add(con, target or None, text=text if not target else None, title=title.strip() or None,
-                         tags=tags, series=series.strip(), media=media_path, reader=bool(reader), pages=bool(pages), skip=skip)
+                         tags=tags, series=series.strip(), media=media_path, reader=bool(reader), pages=bool(pages), skip=skip, book=bool(book))
     _jobs.put(sid)
     return RedirectResponse("/", status_code=303)
 
@@ -398,7 +400,10 @@ def source(request: Request, sid: int, kind: str = "", show: str = "cards", all:
         import zipfile  # noqa: PLC0415
         with zipfile.ZipFile(book) as z:
             own_cover = any(n.endswith(covers.NAME) for n in z.namelist())
-    return page(request, "source.html", note=note[:300], has_cover=has_cover, own_cover=own_cover, photos=photos, s=s, cov=cov, added=analyze.normalise_score(json.loads(s["added_score"])) if s["added_score"] else None,
+    opts = json.loads(s["options"] or "{}")
+    pdf = dict(kind="pages" if opts.get("pages") else "text" if opts.get("reflow") else "none", stats=opts.get("book_stats"), note=opts.get("book_note")) \
+        if s["status"] == "done" and not opts.get("ocr") and ingest.pdf_path(s) else None
+    return page(request, "source.html", note=note[:300], has_cover=has_cover, own_cover=own_cover, pdf=pdf, photos=photos, s=s, cov=cov, added=analyze.normalise_score(json.loads(s["added_score"])) if s["added_score"] else None,
                 all=all, n_mature=n_mature, when=when, talk=talk, priorities=analyze.PRIORITY, tabs=tabs,
                 pager=dict(page=max(1, p), pages=max(1, -(-rows // PER_PAGE)), rows=rows, first=start + 1, last=min(rows, start + PER_PAGE),
                            link=f"?show={show}" + (f"&kind={kind}" if kind else "") + ("&all=1" if all else "")),
@@ -632,6 +637,62 @@ def source_edit(request: Request, sid: int, title: str = Form(""), tags: str = F
         con.execute("UPDATE sources SET series=? WHERE id=?", (series.strip(), sid))
         db.set_tags(con, sid, tags)
     return back(request)
+
+
+@app.post("/source/{sid}/bookkind")
+def source_bookkind(sid: int, kind: str = Form("")):
+    """The book a PDF source sends to the reader: its text set again, its pages as pictures, or none."""
+    with db.session() as con:
+        s = con.execute("SELECT * FROM sources WHERE id=? AND status='done'", (sid,)).fetchone()
+        path = ingest.pdf_path(s) if s else None
+        note = ""
+        if not path:
+            note = "The PDF of this source is no longer in the data folder. Add it again to make a book of it."
+        elif kind == "none":
+            opts = {k: v for k, v in json.loads(s["options"] or "{}").items() if k not in ("pages", "reflow", "page_count", "book_stats", "book_note")}
+            con.execute("UPDATE sources SET book=NULL, to_reader=0, options=? WHERE id=?", (json.dumps(opts), sid))
+        elif kind in ("text", "pages"):
+            try:
+                up = ingest.pdf_book(s, path, kind)
+                con.execute("UPDATE sources SET book=?, options=?, to_reader=1 WHERE id=?", (up["book"], up["options"], sid))
+                note = "The book is made. It goes to the reader at the next sync."
+            except ValueError as e:
+                note = str(e)
+    return RedirectResponse(f"/source/{sid}" + ("?note=" + urllib.parse.quote(note) if note else ""), status_code=303)
+
+
+@app.get("/source/{sid}/preview", response_class=HTMLResponse)
+def source_preview(sid: int, width: int = 0):
+    """The book set from a PDF, in a column as narrow as the reader's screen."""
+    from . import paperbook  # noqa: PLC0415
+    with db.session() as con:
+        s = con.execute("SELECT title, book FROM sources WHERE id=?", (sid,)).fetchone()
+        fit = pagebook.screen(db.setting(con, "reader_screen"))
+    p = config.resolve(s["book"]) if s and s["book"] else None
+    if not p or p.suffix.lower() != ".epub" or not p.exists():
+        return RedirectResponse(f"/source/{sid}", status_code=303)
+    body = paperbook.preview(p, f"/source/{sid}/bookimg/")
+    return HTMLResponse('<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>' + html.escape(s["title"] or "") + '</title><style>'
+                        f'body{{max-width:{width or fit[0] - 40}px;margin:24px auto;padding:0 12px;font:17px/1.7 "Noto Serif CJK JP","Yu Mincho",serif;color:#111}}'
+                        'p{margin:0;text-indent:1em}h1,h2,h3{margin:1em 0 .4em}h1{font-size:1.4em}h2{font-size:1.2em}h3{font-size:1em}'
+                        '.cap,.ref,.note,.fig{text-indent:0}.cap,.ref{font-size:.85em;margin:.2em 0 .8em}.note{font-size:.8em;margin-top:2em;color:#666}'
+                        '.fig{text-align:center;margin:.6em 0 .2em}.fig img{max-width:100%;height:auto;border:1px solid #ddd}hr{border:0;border-top:1px dashed #bbb;margin:2em 0}'
+                        f'</style></head><body><p class="note"><a href="/source/{sid}">Back to the source</a></p>{body}</body></html>')
+
+
+@app.get("/source/{sid}/bookimg/{name}")
+def source_bookimg(sid: int, name: str):
+    import zipfile  # noqa: PLC0415
+    with db.session() as con:
+        s = con.execute("SELECT book FROM sources WHERE id=?", (sid,)).fetchone()
+    p = config.resolve(s["book"]) if s and s["book"] else None
+    try:
+        if not re.fullmatch(r"[\w.-]+\.jpg", name):
+            raise KeyError(name)
+        with zipfile.ZipFile(p) as z:
+            return Response(z.read("OEBPS/img/" + name), media_type="image/jpeg")
+    except (TypeError, OSError, KeyError, zipfile.BadZipFile):
+        return Response(status_code=404)
 
 
 @app.post("/source/{sid}/cover")

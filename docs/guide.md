@@ -300,6 +300,30 @@ repeats at the top of every page is left out, a sentence cut by a page break is 
 vertical pages are read from the right. Headings and captions still come through, as short lines
 of their own.
 
+### A paper as a book for the reader
+
+A paper or an article is more likely to be read, and its words met again in their place, when it
+is on the reader. Tick **A PDF paper or article: send its text as a book** when adding it (or
+`sumitsubo add paper.pdf --book`), or choose *Text set again* later on the source's page.
+
+- **The text is set again** for the reader's screen, in the reader's own type: columns one after
+  the other, a paragraph cut by a column, a figure or a page joined again, headings as chapters
+  with a table of contents, the list of references in smaller type. Word Lookup works on it as in
+  any book.
+- **What cannot be set again is cut out of the page as a picture** and put where it stood:
+  figures with their lettering, tables drawn with rules, equations on a line of their own, and
+  paragraphs whose characters the PDF does not name. Captions stay text, after their picture. A
+  wide figure whose lettering would be too small gets a page to itself, turned on its side.
+- **Look at it before it is sent.** The source's page says what was done (chapters, pictures,
+  equations) and *Look at it* shows the book in a column as narrow as the reader's screen.
+  *Pages as pictures* sends the pages as they are instead, as for a picture book, and *None*
+  sends nothing. `sumitsubo book 12` does the same (`--pages`, `--none`).
+- **It is made from the layout, and is sometimes wrong.** Symbols inside a sentence come through
+  as the PDF has them, which for heavy mathematics can be poorly. A table without rules is read
+  as text, row by row. A page whose reading order is unusual may come out of order. The cards do
+  not depend on any of this: they are made as for every PDF.
+- A scanned PDF has no text to set, so no book is made of it this way.
+
 ### Scanned PDFs
 
 A PDF that is only page images has no text to read. Sumitsubo then runs
@@ -403,7 +427,8 @@ changes; removing the source here does not remove it from the device.
 from its title and author (when this computer has a Japanese font), and an EPUB of yours keeps
 its own. To give any EPUB a cover, open the source's page: *Use a picture* takes a JPEG or PNG,
 *Set one from the title* makes a plain one. Or `sumitsubo cover 12 cover.jpg`, and
-`sumitsubo cover 12` for the plain one. The change is made in Sumitsubo's copy of the book, never
+`sumitsubo cover 12` for the plain one; `sumitsubo cover --all` gives every book without a cover
+a plain one and leaves the others alone. The change is made in Sumitsubo's copy of the book, never
 in a file of yours elsewhere, and reaches the reader at the next sync; the reader notices the new
 file and keeps your place. Text and Markdown files have no cover, and a picture book shows its
 first page.
@@ -546,6 +571,12 @@ with a GPU for speech recognition, say), keep one copy there and reach it throug
     ssh desktop sumitsubo serve                                          # there
     ssh -L 8378:localhost:8378 desktop                                   # here; then open http://localhost:8378
 
+**After an update**, the interface that is running still runs the old program. `sumitsubo restart`
+stops it and starts it again as it was started (`--all` for every profile at once);
+`sumitsubo stop` only stops it. A restarted interface runs in the background, with its messages
+in `serve.log` in the data folder. Neither interrupts a source that is being read unless you add
+`--force`. Both find the interface among your running programs, which needs Linux.
+
 - **Keep one copy.** Two copies changed separately cannot be merged, and a reader must always
   sync with the same one.
 - **Use the tunnel** (or a private network such as Tailscale) and not `--host 0.0.0.0`: there is
@@ -613,6 +644,10 @@ sumitsubo add "https://www.youtube.com/watch?v=..." --tags "physics/detector, se
     sumitsubo grammar-dict dojg.zip                # a grammar dictionary of your own, in Yomitan format (--candidates, --adopt HEADWORD, --remove TITLE)
     sumitsubo phrases                              # set phrases of talks by job (--say ID marks one as needed, --off ID takes that back)
     sumitsubo cover 12 cover.jpg                   # a cover for the book of source 12; without a picture, one set from its title
+    sumitsubo cover --all                          # a cover set from the title for every book that has none
+    sumitsubo add paper.pdf --book                 # a paper: cards here, and its text as a book for the reader
+    sumitsubo book 12                              # the same for a PDF already added (--pages: its pages as pictures; --none)
+    sumitsubo restart                              # after an update: stop the interface and start it again (--all: every profile); stop only stops it
     sumitsubo contrast                             # list the contrast cards
     sumitsubo frequency                            # download the frequency list once, or: frequency FILE
     sumitsubo import core.apkg                     # progress from an Anki deck, with its review history

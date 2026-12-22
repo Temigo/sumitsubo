@@ -417,14 +417,15 @@ def test_scanned_pdf_is_read_by_ocr(eng):
         ingest.delete_source(con, sid)
 
 
-def _cid_pdf(lines) -> bytes:
+def _cid_pdf(lines, extra: bytes = b"") -> bytes:
     """A one-page PDF whose text is only Adobe-Japan1 character numbers: no font inside and no table
-    back to text, as publishing programs write Japanese. lines: (x, y, size, numbers)."""
+    back to text, as publishing programs write Japanese. lines: (x, y, size, numbers). extra: more
+    of the page's content (drawing, or text in Helvetica as /F2)."""
     stream = b"\n".join(f"BT /F1 {size} Tf {x} {y} Td <".encode() + "".join(f"{c:04X}" for c in cids).encode() + b"> Tj ET"
-                        for x, y, size, cids in lines)
+                        for x, y, size, cids in lines) + b"\n" + extra
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 7 0 R >>",
             b"<< /Type /Font /Subtype /Type0 /BaseFont /Ryumin-Light /Encoding /Identity-H /DescendantFonts [5 0 R] >>",
             b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Ryumin-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor 6 0 R /DW 1000 >>",
             b"<< /Type /FontDescriptor /FontName /Ryumin-Light /Flags 6 /FontBBox [0 -120 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
@@ -2534,13 +2535,15 @@ def test_grammar_dictionary_of_your_own(eng, tmp_path):
         # the reader is given what the dictionary says of the patterns your sources use, and loses it with the dictionary
         from sumitsubo import device
         _, out = device.sync_folder(con, tmp_path / "cardx")
-        ents = sorted((out / "deck" / "grammar" / "e").glob("*.txt"))
-        assert ents and all(e.stem in patterns.grammar() for e in ents)
+        (out / "deck" / "grammar" / "e" / "old.txt").write_text("as 0.19.0 wrote them", encoding="utf-8")
+        _, out = device.sync_folder(con, tmp_path / "cardx")
+        ents = sorted((out / "deck" / "grammar" / "e").iterdir())
+        assert ents and all(e.stem in patterns.grammar() and e.suffix == ".entry" for e in ents)       # no .txt: a Library lists those as books
         text = ents[0].read_text(encoding="utf-8")
         assert text.startswith("[試験文法辞典] ") and len(text) <= device.ENTRY_CHARS + 1 and "\t" not in text
         # over Wi-Fi the lists and entries go into their folders, and what was asked for on the reader is read
         import urllib.error
-        sent, made = [], []
+        sent, made, gone = [], [], []
 
         def http(url, data=None, headers=None, timeout=60):
             path = urllib.parse.unquote(url.split("path=")[-1].split("&")[0]) if "path=" in url else ""
@@ -2550,6 +2553,11 @@ def test_grammar_dictionary_of_your_own(eng, tmp_path):
                 return f"{device.day(db.now())},g,ba_hodo,1\n".encode()
             if "/download" in url:
                 raise urllib.error.HTTPError(url, 404, "none", None, None)
+            if "/api/files" in url:
+                return b'[{"name": "monono.txt", "size": 3}, {"name": "monono.entry", "size": 3}]' if path.endswith("/grammar/e") else b"[]"
+            if url.endswith("/delete"):
+                gone.extend(json.loads(urllib.parse.parse_qs(data.decode())["paths"][0]))
+                return b"{}"
             if "/mkdir" in url:
                 q = urllib.parse.parse_qs(data.decode())
                 made.append(q["path"][0].rstrip("/") + "/" + q["name"][0])
@@ -2565,6 +2573,7 @@ def test_grammar_dictionary_of_your_own(eng, tmp_path):
         assert "/sumitsubo/deck/grammar" in made and "/sumitsubo/deck/grammar/e" in made and made.index("/sumitsubo/deck/grammar") < made.index("/sumitsubo/deck/grammar/e")
         assert f"/sumitsubo/deck/grammar/{sid}.tsv" in sent and f"/sumitsubo/deck/grammar/e/{ents[0].name}" in sent
         assert "/sumitsubo/deck/phrases.tsv" in sent and "/sumitsubo/deck/cards.tsv" in sent
+        assert gone == ["/sumitsubo/deck/grammar/e/monono.txt"]
         assert "ba_hodo" in patterns.pinned(con)
         patterns.pin(con, "ba_hodo", False)
         analyze.rebuild_cards(con)
@@ -2595,7 +2604,7 @@ def test_grammar_dictionary_of_your_own(eng, tmp_path):
         assert grammardict.loaded() == [] and grammardict.links() == {} and grammardict.candidates(con) == []
         assert all("more" in r and r["more"] == [] for r in patterns.grammar_list(con, sid))
         _, out = device.sync_folder(con, tmp_path / "cardx")
-        assert not list((out / "deck" / "grammar" / "e").glob("*.txt"))
+        assert not list((out / "deck" / "grammar" / "e").iterdir())
 
 
 def test_a_cover_for_a_book(eng, tmp_path):
@@ -2664,3 +2673,134 @@ def test_a_cover_for_a_book(eng, tmp_path):
         assert "could not be read" in urllib.parse.unquote(r.headers["location"])
     with db.session() as con:
         con.execute("DELETE FROM sources WHERE id IN (?,?)", (sid, txt))
+
+
+def test_a_paper_as_a_book(eng, tmp_path):
+    """A PDF of running text set again as a book for the reader: two columns read one after the
+    other, the heading a chapter, a figure, a ruled table and an equation cut out as pictures and
+    put where they stood, a caption after its figure wherever the PDF has it."""
+    import io
+    import zipfile
+
+    from PIL import Image
+
+    from sumitsubo import device, paperbook
+    k = list(range(843, 867))                                   # 24 kana: a full line of a column at 10 points
+    line = lambda x, y, cids: (x, y, 10, cids)                  # noqa: E731
+    left = [line(40, 690, [633] + k[:23]), line(40, 676, k), line(40, 662, k[:10] + [635]),            # a paragraph of three lines
+            line(40, 610, [633] + k[:23]), line(40, 596, k[:6] + [635]),                               # after the equation: two lines
+            line(40, 430, [633] + k[:23]), line(40, 416, k)]                                           # cut off at the foot of the column
+    right = [line(320, 690, k), line(320, 676, k[:8] + [635]),                                         # ... and goes on at the top of the next
+             line(320, 520, [633] + k[:23]), line(320, 506, k[:12] + [635])]
+    extra = (b"BT /F2 9 Tf 80 448 Td (Fig. 1 A test figure) Tj ET\n"                                    # the caption, first in the PDF's own order
+             b"BT /F2 10 Tf 110 636 Td (E = m c^2) Tj ET BT /F2 10 Tf 262 636 Td (\\(1\\)) Tj ET\n"          # an equation on a line of its own
+             b"1 w 60 470 180 100 re S 60 480 m 120 540 l S 120 540 m 180 500 l S 180 500 m 240 560 l S 60 520 m 240 520 l S\n"   # a drawn figure
+             b"0.7 w 320 650 m 560 650 l S 320 630 m 560 630 l S 320 590 m 560 590 l S\n"                # a table ruled across, its head on the equation's baseline
+             b"BT /F2 9 Tf 330 636 Td (item   value) Tj ET BT /F2 9 Tf 330 616 Td (alpha  1.0) Tj ET BT /F2 9 Tf 330 598 Td (beta   2.0) Tj ET\n")
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(_cid_pdf([(150, 740, 16, k[:8])] + right + left, extra))        # the right column first, as a PDF may have it
+    got = paperbook.read(pdf)
+    kinds = [b["kind"] for b in got["blocks"]]
+    st = got["stats"]
+    assert (st["figures"], st["equations"], st["unnamed"], st["turned"]) == (2, 1, 0, 0), st
+    assert kinds == ["h", "p", "img", "p", "img", "cap", "p", "img", "p"], kinds
+    texts = [b.get("text", "") for b in got["blocks"]]
+    kana = "".join(chr(c) for c in range(0x3041, 0x3041 + 60))
+    assert texts[1].endswith("。") and texts[1].count("。") == 1 and len(texts[1]) == 23 + 24 + 11
+    assert texts[5] == "Fig. 1 A test figure"
+    assert len(texts[6]) == 23 + 24 + 24 + 9 and texts[6].endswith("。")          # joined over the column break, past the table
+    assert not any("alpha" in t or "E = m" in t for t in texts) and st["swallowed"] >= 3     # the table's cells are in its picture
+    assert all(Image.open(io.BytesIO(d)).format == "JPEG" and Image.open(io.BytesIO(d)).width <= 423 for d in got["pictures"].values())      # set in the text, upright
+    out = tmp_path / "paper.epub"
+    made = paperbook.make(pdf, out, "A paper: test", cover=None)
+    assert made["chapters"] == 1 and made["paragraphs"] == 4 and not made["vertical"]
+    with zipfile.ZipFile(out) as z:
+        assert z.namelist()[0] == "mimetype" and z.testzip() is None
+        assert sum(1 for n in z.namelist() if n.startswith("OEBPS/img/")) == 3
+        page = z.read("OEBPS/c0001.xhtml").decode()
+        assert page.index("<h2>") < page.index('class="fig"') < page.index('class="cap"') and "vrtl" not in page
+        assert "<dc:title>A paper: test</dc:title>" in z.read("OEBPS/content.opf").decode()
+    assert 'src="/x/p001-001.jpg"' in paperbook.preview(out, "/x/")
+    thin = tmp_path / "thin.pdf"
+    thin.write_bytes(_cid_pdf([line(40, 700, k[:10] + [635])]))
+    try:
+        paperbook.make(thin, tmp_path / "thin.epub", "thin")
+        raise AssertionError("a page of one line was set as a book")
+    except ValueError:
+        pass
+
+    # added with the option: read for the cards as ever, and the book made, with a cover when a font is here
+    with db.session() as con:
+        sid = ingest.add(con, str(pdf), title="A paper: test", book=True)
+    ingest.process(sid, *eng)
+    with db.session() as con:
+        r = con.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+        assert r["status"] == "done", r["message"]
+        opts = json.loads(r["options"])
+        assert r["to_reader"] == 1 and r["book"].endswith("A paper test.epub") and opts["reflow"] == 1 and opts["book_stats"]["figures"] == 2
+        assert config.resolve(r["book"]) in device.books(con) and ingest.pdf_path(r) is not None
+        from sumitsubo import covers
+        assert covers.has(config.resolve(r["book"])) == bool(device.big_font(con))
+    from fastapi.testclient import TestClient
+
+    from sumitsubo import web
+    with TestClient(web.app) as c:
+        page = c.get(f"/source/{sid}").text
+        assert "Text set again from 1 pages" in page and "Pages as pictures" in page and "Look at it" in page
+        view = c.get(f"/source/{sid}/preview")
+        assert view.status_code == 200 and f"/source/{sid}/bookimg/p001-001.jpg" in view.text and "Fig. 1 A test figure" in view.text
+        assert c.get(f"/source/{sid}/bookimg/p001-001.jpg").headers["content-type"] == "image/jpeg"
+        assert c.get(f"/source/{sid}/bookimg/..%2Fcontent.opf").status_code == 404
+        r = c.post(f"/source/{sid}/bookkind", data=dict(kind="pages"), follow_redirects=False)
+        assert r.status_code == 303
+        with db.session() as con:
+            row = con.execute("SELECT book, options, to_reader FROM sources WHERE id=?", (sid,)).fetchone()
+            assert row["book"].endswith(".matcha") and json.loads(row["options"]).get("pages") == 1 and "book_stats" not in row["options"]
+        assert c.get(f"/source/{sid}/preview", follow_redirects=False).status_code == 303
+        c.post(f"/source/{sid}/bookkind", data=dict(kind="none"))
+        with db.session() as con:
+            row = con.execute("SELECT book, to_reader FROM sources WHERE id=?", (sid,)).fetchone()
+            assert row["book"] is None and row["to_reader"] == 0
+        c.post(f"/source/{sid}/bookkind", data=dict(kind="text"))
+        with db.session() as con:
+            assert con.execute("SELECT book FROM sources WHERE id=?", (sid,)).fetchone()[0].endswith(".epub")
+            ingest.delete_source(con, sid)
+
+
+def test_stopping_the_interface(eng):
+    """`stop` finds this installation's servers among the running processes and ends them; a
+    profile that is reading a source is left alone unless forced."""
+    import subprocess
+    import sys
+    import time
+
+    from sumitsubo import server
+    if not os.path.exists("/proc/self/cmdline"):
+        pytest.skip("needs /proc")
+    assert server.stop() == [] and server.restart() == 0
+    env = os.environ | dict(SUMITSUBO_PROFILE="")
+    proc = subprocess.Popen([sys.executable, "-m", "sumitsubo", "serve", "--port", "8399"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            found = server.servers()
+            if found:
+                break
+            time.sleep(0.1)
+        assert [(s["pid"], s["profile"]) for s in found] == [(proc.pid, "")] and found[0]["argv"][-3:] == ["serve", "--port", "8399"]
+        with db.session() as con:
+            sid = con.execute("INSERT INTO sources(kind, title, origin, status, added, options) VALUES('text','busy one','x','processing',0,'{}')").lastrowid
+        assert server.busy(config.data_dir()) == ["busy one"]
+        try:
+            server.stop()
+            raise AssertionError("stopped while a source was being read")
+        except RuntimeError as e:
+            assert "busy one" in str(e)
+        with db.session() as con:
+            con.execute("DELETE FROM sources WHERE id=?", (sid,))
+        said = []
+        assert [s["pid"] for s in server.stop(say=said.append)] == [proc.pid] and "Stopped the interface of default" in said[0]
+        proc.wait(timeout=10)
+        assert server.servers() == []
+    finally:
+        if proc.poll() is None:
+            proc.kill()

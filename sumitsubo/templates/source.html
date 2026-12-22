@@ -16,11 +16,15 @@
     {% if s.book %}<form class="row" method="post" action="/source/{{ s.id }}/reader">
       <label class="row"><input type="checkbox" name="on" value="1" {{ 'checked' if s.to_reader }} onchange="this.form.submit()" style="width:16px;height:16px"> Send to the reader</label>
       <a class="small" href="/source/{{ s.id }}/book">{{ 'Download the EPUB' if s.kind == 'aozora' else 'Download the file' }}</a></form>
+    {% if pdf and pdf.kind == 'text' and pdf.stats %}{% set b = pdf.stats %}<div class="small mute">Text set again from {{ b.pages }} pages: {{ b.chapters }} chapters, {{ b.paragraphs }} paragraphs, {{ b.figures }} figures and tables{% if b.equations %}, {{ b.equations }} equations{% endif %}{% if b.unnamed %}, {{ b.unnamed }} unreadable paragraphs{% endif %} as pictures{% if b.turned %} ({{ b.turned }} on a page of its own, turned on its side){% endif %}. <a href="/source/{{ s.id }}/preview">Look at it</a></div>{% endif %}
     {% if s.book.lower().endswith('.epub') %}<form class="row" method="post" action="/source/{{ s.id }}/cover" enctype="multipart/form-data">
       {% if own_cover %}<img src="/source/{{ s.id }}/cover" alt="The cover" style="height:72px;border:1px solid var(--line)">{% endif %}
       <span class="small mute">{{ 'Cover' if has_cover else 'No cover' }}</span>
       <label class="btn small" style="cursor:pointer">Use a picture<input type="file" name="picture" accept="image/*" hidden onchange="this.form.submit()"></label>
       <button class="small">Set one from the title</button></form>{% endif %}{% endif %}
+    {% if pdf %}<form class="row" method="post" action="/source/{{ s.id }}/bookkind"><span class="small mute">Book for the reader</span>
+      {% for val, label in (('text', 'Text set again'), ('pages', 'Pages as pictures'), ('none', 'None')) %}<button class="small{{ ' primary' if pdf.kind == val }}" name="kind" value="{{ val }}">{{ label }}</button>{% endfor %}
+      {% if pdf.note %}<span class="small mute">{{ pdf.note }}</span>{% endif %}</form>{% endif %}
     <form id="edit" hidden class="row" method="post" action="/source/{{ s.id }}/edit">
       <label class="field">Title<input type="text" name="title" value="{{ s.title }}"></label><label class="field">Tags<input type="text" name="tags" value="{{ tags|join(', ') }}"></label>
       <label class="field">Series<input type="text" name="series" value="{{ s.series or '' }}"></label><input type="hidden" name="priority" value="{{ s.priority or 2 }}">

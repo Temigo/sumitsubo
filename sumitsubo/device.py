@@ -32,8 +32,9 @@ One folder, `sumitsubo/deck/`, to copy to the root of the device's card (or send
                   to two of the source's sentences (separated by \x1f, the pattern between \x01 and
                   \x02), the pattern's id, and 1 when it has a card. A source without patterns has
                   no file.
-    grammar/e/ID.txt  what your own grammar dictionaries say about pattern ID, as plain text, cut to
-                  a length the reader can hold. Only for patterns some source uses.
+    grammar/e/ID.entry  what your own grammar dictionaries say about pattern ID, as plain text, cut
+                  to a length the reader can hold. Only for patterns some source uses. (Not
+                  .txt: a reader's Library lists every text file on the card as a book.)
     phrases.tsv   the set phrases of talks: a line "@", job, prompt for each job, then a line a
                   phrase: id, the phrase, how often your sources use it, 1 when it is marked as one
                   to say, a sentence of yours that uses it (marked as above).
@@ -285,10 +286,10 @@ def write_grammar(con, root: Path) -> int:
             text += piece
         text = "\n".join(_clean(line) for line in text[:ENTRY_CHARS].splitlines()).strip()
         if text:
-            entries.add(f"{pid}.txt")
-            (folder / "e" / f"{pid}.txt").write_text(text + "\n", encoding="utf-8", newline="\n")
-    for old in (folder / "e").glob("*.txt"):
-        if old.name not in entries:
+            entries.add(f"{pid}.entry")
+            (folder / "e" / f"{pid}.entry").write_text(text + "\n", encoding="utf-8", newline="\n")
+    for old in (folder / "e").iterdir():       # also the .txt files 0.19.0 wrote, which a Library showed as books
+        if old.is_file() and old.name not in entries:
             old.unlink()
     return len(kept)
 
@@ -1426,6 +1427,13 @@ def sync_wifi(con, base: str = "http://sumitsubo.local", say=print, engine=None,
             for f in files:
                 upload(f, "/sumitsubo/deck/" + rel)
             say(f"Sent {rel}: {len(files)} files.")
+        try:                                      # the entries 0.19.0 sent as .txt: a Library showed them as books
+            there = json.loads(_http(base + "/api/files?path=" + urllib.parse.quote("/sumitsubo/deck/grammar/e"), timeout=30))
+            old = ["/sumitsubo/deck/grammar/e/" + e["name"] for e in there if str(e.get("name", "")).endswith(".txt")]
+            if old:
+                _http(base + "/delete", urllib.parse.urlencode(dict(paths=json.dumps(old))).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        except (urllib.error.HTTPError, ValueError, TypeError, KeyError):
+            pass
     try:                                          # the Dictionary's word index: large, and sent only when it has changed
         theirs = _http(base + "/download?path=" + urllib.parse.quote("/" + LOOKUP + "/version"), timeout=20).decode("utf-8", "replace").strip()
     except urllib.error.HTTPError:

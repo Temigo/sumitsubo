@@ -44,9 +44,10 @@ def classify(target: str) -> str:
 
 
 def add(con, target: str | None = None, text: str | None = None, title: str | None = None, tags: str = "",
-        series: str = "", media: str | None = None, reader: bool = False, pages: bool = False, skip: str = "") -> int:
+        series: str = "", media: str | None = None, reader: bool = False, pages: bool = False, skip: str = "", book: bool = False) -> int:
     """Register a source for processing and return its id. Files are copied into the data folder.
     pages: a PDF goes to the reader as a book of its pages (a picture book), and is sent.
+    book: a PDF of running text goes to the reader as a book set again from its text (paperbook), and is sent.
     skip: pages of a PDF whose text is not to be read, as "2, 11-12"."""
     data = config.data_dir()
     if text and not target:
@@ -75,7 +76,7 @@ def add(con, target: str | None = None, text: str | None = None, title: str | No
         media = str(dest)
     sid = con.execute("INSERT INTO sources(kind, title, origin, series, status, added, media, options, to_reader) VALUES(?,?,?,?,?,?,?,?,?)",
                       (kind, title, target if is_url(target) else config.rel(target), series, "queued", db.now(),
-                       config.rel(media) if media else None, json.dumps((dict(pages=1) if pages else {}) | (dict(skip=skip.strip()) if skip.strip() else {})), int(bool(reader or pages)))).lastrowid
+                       config.rel(media) if media else None, json.dumps((dict(pages=1) if pages else dict(reflow=1) if book else {}) | (dict(skip=skip.strip()) if skip.strip() else {})), int(bool(reader or pages or book)))).lastrowid
     db.set_tags(con, sid, tags)
     return sid
 
@@ -185,15 +186,12 @@ def sentences_for(src, set_stage=lambda s: None, dic=None, parser=None) -> tuple
     opts = json.loads(dict(src).get("options") or "{}") if is_pdf else {}
     # a PDF: by its layout, with PDFium
     units, info = pdf_text(path, page_set(opts.get("skip", "")), bool(opts.get("pages"))) if is_pdf else [], {}
-    if is_pdf and src["id"] and units and opts.get("pages"):
-        from . import pagebook  # noqa: PLC0415
-        set_stage("making the page book for the reader")
-        out = data / "books" / f"{src['id']}" / (" ".join(re.sub(r'[\\/:*?"<>|]+', " ", src["title"] or path.stem).split())[:60] + ".matcha")
-        with db.session() as con:
-            fit = pagebook.screen(db.setting(con, "reader_screen"))
-        made = pagebook.make(path, out, src["title"] or path.stem, fit=fit)
-        updates["book"] = config.rel(out)
-        updates["options"] = json.dumps(opts | dict(page_count=made["pages"]))
+    if is_pdf and src["id"] and units and (opts.get("pages") or opts.get("reflow")):
+        set_stage("making the page book for the reader" if opts.get("pages") else "setting the text as a book for the reader")
+        try:
+            updates.update(pdf_book(src, path, "pages" if opts.get("pages") else "text"))
+        except ValueError as e:                 # too little text to set: the source is read all the same
+            updates["options"] = json.dumps({k: v for k, v in opts.items() if k != "reflow"} | dict(book_note=str(e)))
     if not units:
         try:
             units, info = ankiminer.units(path, work)
@@ -211,8 +209,40 @@ def sentences_for(src, set_stage=lambda s: None, dic=None, parser=None) -> tuple
     return units, updates
 
 
-def _pdf_lines(textpage) -> list[dict]:
-    """A page's lines as PDFium finds them, each with where it sits: text, left, right, top, bottom."""
+def pdf_path(src) -> Path | None:
+    """The PDF a source was read from, when it is one and is still here."""
+    origin = src["origin"] or ""
+    p = (config.data_dir() / "media" / (Path(urllib.parse.urlparse(origin).path).name or "download")) if is_url(origin) else config.resolve(origin)
+    return p if p and p.suffix.lower() == ".pdf" and p.exists() else None
+
+
+def pdf_book(src, path: Path, kind: str) -> dict:
+    """Make the book of a PDF source for the reader, as its pages ("pages", pagebook) or as its
+    text set again ("text", paperbook). Returns the columns of the source to change: book, options."""
+    from . import pagebook  # noqa: PLC0415
+    opts = json.loads(dict(src).get("options") or "{}")
+    opts = {k: v for k, v in opts.items() if k not in ("pages", "reflow", "page_count", "book_stats", "book_note")}
+    title = src["title"] or path.stem
+    name = " ".join(re.sub(r'[\\/:*?"<>|]+', " ", title).split())[:60]
+    folder = config.data_dir() / "books" / f"{src['id']}"
+    with db.session() as con:
+        fit = pagebook.screen(db.setting(con, "reader_screen"))
+    if kind == "pages":
+        out = folder / (name + ".matcha")
+        made = pagebook.make(path, out, title, fit=fit)
+        return dict(book=config.rel(out), options=json.dumps(opts | dict(pages=1, page_count=made["pages"])))
+    from . import covers, device, paperbook  # noqa: PLC0415
+    with db.session() as con:
+        font = device.big_font(con)
+    out = folder / (name + ".epub")
+    stats = paperbook.make(path, out, title, skip=page_set(opts.get("skip", "")), fit=fit, cover=covers.make(title, "", font))
+    return dict(book=config.rel(out), options=json.dumps(opts | dict(reflow=1, book_stats=stats)))
+
+
+def _pdf_lines(textpage, apart: float = 0.0) -> list[dict]:
+    """A page's lines as PDFium finds them, each with where it sits: text, left, right, top, bottom.
+    apart: a line is cut where two characters stand further apart than this many times its height
+    (PDFium hands over as one line what stands on one baseline in two columns)."""
     import pypdfium2.raw as raw  # noqa: PLC0415
     lines, cur = [], None
     for i in range(textpage.count_chars()):
@@ -228,6 +258,10 @@ def _pdf_lines(textpage) -> list[dict]:
         cur["text"] += ch
         if ch.strip():
             left, bottom, right, top = textpage.get_charbox(i, loose=True)
+            if apart and cur["left"] is not None and left - cur["right"] > apart * max(top - bottom, 6.0):
+                cur["text"] = cur["text"][:-1].rstrip()
+                cur = dict(text=ch, left=None, right=0.0, top=0.0, bottom=0.0)
+                lines.append(cur)
             if cur["left"] is None:
                 cur.update(left=left, top=top, bottom=bottom, foot=bottom, n=0)
             cur["right"], cur["foot"], cur["n"] = max(cur["right"], right), min(cur["foot"], bottom), cur["n"] + 1
@@ -262,8 +296,9 @@ def _pdf_paragraphs(lines: list[dict]) -> list[dict]:
     has no full stop, is not run into the sentence under it.
 
     Where each line sits tells where a paragraph ends. Between a line and the next one below it:
-    when the next begins with an indent (a full-width space), when the two do not start at the same
-    place (a centred heading, or an indent made by position), when the gap between them is wider
+    when the next begins with an indent (a full-width space, or one made by position: it starts
+    further in; a first line set in by a character or two is followed by the rest of its
+    paragraph, a line set in further, such as an equation, is not), when the gap between them is wider
     than usual, or when the line stops short of where the next one runs to; and anywhere the type
     changes size. A line that continues at the top of the next column is left joined."""
     if not lines:
@@ -283,7 +318,7 @@ def _pdf_paragraphs(lines: list[dict]) -> list[dict]:
                    and abs((a["left"] + a["right"]) - (b["left"] + b["right"])) < 1.6 * em)   # lines set on one axis
         ends = b["text"].startswith("\u3000") or resized or (below and (
             a["bottom"] - b["bottom"] > 1.5 * pitch
-            or (not centred and (abs(a["left"] - b["left"]) > 0.8 * em or a["right"] < b["right"] - 1.5 * em))))
+            or (not centred and (b["left"] - a["left"] > 0.8 * em or a["left"] - b["left"] > 2.2 * em or a["right"] < b["right"] - 1.5 * em))))
         if ends:
             groups.append([])
         groups[-1].append(b)
@@ -295,8 +330,11 @@ def _pdf_paragraphs(lines: list[dict]) -> list[dict]:
             text += (" " if text and s and text[-1].isascii() and text[-1].isalnum() and s[0].isascii() and s[0].isalnum() else "") + s
         if text:
             # full: its last line runs to the edge of the page's text, as a line does that is cut off there
+            # box, size: where it sits and how tall its type is (a book made of the PDF needs them)
             out.append(dict(text=text, lines=len(g), indented=g[0]["text"].startswith("\u3000"),
-                            full=len(g) > 1 and g[-1]["right"] >= max(ln["right"] for ln in lines) - 1.5 * em))
+                            full=len(g) > 1 and g[-1]["right"] >= max(ln["right"] for ln in lines) - 1.5 * em,
+                            size=sorted(ln["top"] - ln["bottom"] for ln in g)[len(g) // 2],
+                            box=(min(ln["left"] for ln in g), min(ln["foot"] for ln in g), max(ln["right"] for ln in g), max(ln["top"] for ln in g))))
     return out
 
 
@@ -313,7 +351,9 @@ def _pdf_vertical(lines: list[dict]) -> list[dict]:
             groups.append([])
         groups[-1].append(b)
     return [dict(text="".join(ln["text"].strip() for ln in g), lines=len(g), indented=g[0]["text"].startswith("\u3000"),
-                 full=len(g) > 1 and g[-1]["foot"] <= min(ln["foot"] for ln in lines) + 1.5 * em) for g in groups]
+                 full=len(g) > 1 and g[-1]["foot"] <= min(ln["foot"] for ln in lines) + 1.5 * em, vertical=True,
+                 size=sorted(ln["right"] - ln["left"] for ln in g)[len(g) // 2],
+                 box=(min(ln["left"] for ln in g), min(ln["foot"] for ln in g), max(ln["right"] for ln in g), max(ln["top"] for ln in g))) for g in groups]
 
 
 # A page of a picture book that is about the book, not of it: how to read the series, the colophon,
